@@ -1,0 +1,236 @@
+package io.infomenarik.studio.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.infomenarik.studio.StudioViewModel
+import io.infomenarik.studio.data.AppSettings
+import io.infomenarik.studio.data.TTS_MODELS
+import io.infomenarik.studio.net.Http
+
+@Composable
+fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
+    val context = LocalContext.current
+    val initial = viewModel.settings
+
+    var routerBase by remember { mutableStateOf(initial.routerBase) }
+    var apiKey by remember { mutableStateOf(initial.apiKey) }
+    var ttsModel by remember { mutableStateOf(initial.ttsModel) }
+    var voice by remember { mutableStateOf(initial.voice) }
+    var email by remember { mutableStateOf(initial.email) }
+    var language by remember { mutableStateOf(initial.language) }
+    var showKey by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+    ) {
+        AppHeader(
+            title = "Pengaturan",
+            kicker = "9Router + GetShared",
+            onBack = { viewModel.closeSettings() }
+        )
+
+        SectionCard {
+            FieldLabel("API key 9Router")
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = { apiKey = it.trim() },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text("Tempel API key dari dashboard 9Router") },
+                visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showKey = !showKey }) {
+                        Icon(
+                            if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (showKey) "Sembunyikan" else "Tampilkan"
+                        )
+                    }
+                }
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Dibuat di dashboard 9Router menu API Keys. Disimpan lokal di HP dan tidak pernah dikirim ke mana pun selain 9Router.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        SectionCard {
+            FieldLabel("URL 9Router")
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = routerBase,
+                onValueChange = { routerBase = it.trim() },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text("https://xxxx.abc-tunnel.us") }
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Pakai URL tunnel yang bisa diakses dari HP (tanpa /v1). URL berubah kalau 9Router restart.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+            Spacer(Modifier.height(6.dp))
+            Row {
+                SecondaryButton(
+                    text = "Tes koneksi",
+                    onClick = { viewModel.testRouter(routerBase, apiKey) },
+                    modifier = Modifier.weight(1f),
+                    enabled = !viewModel.testing
+                )
+                Spacer(Modifier.size(8.dp))
+                SecondaryButton(
+                    text = "Buka dashboard",
+                    onClick = {
+                        val base = Http.normalizeBase(routerBase)
+                        if (base.isNotBlank()) {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(base + "/dashboard")))
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    enabled = routerBase.isNotBlank()
+                )
+            }
+            if (viewModel.testing) {
+                Spacer(Modifier.height(10.dp))
+                Row {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.size(8.dp))
+                    Text("Menguji koneksi...", style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
+                }
+            }
+            viewModel.testResult?.let { result ->
+                Spacer(Modifier.height(10.dp))
+                Text(result, style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        SectionCard {
+            FieldLabel("Gemini TTS")
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = ttsModel,
+                onValueChange = { ttsModel = it.trim() },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Model TTS") },
+                placeholder = { Text("gemini/gemini-3.1-flash-tts-preview") }
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                TTS_MODELS.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+            Spacer(Modifier.height(12.dp))
+            FieldLabel("Voice default")
+            Spacer(Modifier.height(6.dp))
+            VoiceDropdown(value = voice, enabled = true) { voice = it }
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = language,
+                onValueChange = { language = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Bahasa") }
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Voice ditempel otomatis ke model (contoh: gemini/…-tts-preview/Kore).",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        SectionCard {
+            FieldLabel("GetShared")
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = email,
+                onValueChange = { email = it.trim() },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Email pengirim") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Dipakai saat upload VO, transkrip, dan video final ke GetShared.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        PrimaryButton(
+            text = "Simpan pengaturan",
+            onClick = {
+                viewModel.saveSettings(
+                    AppSettings(
+                        routerBase = routerBase,
+                        apiKey = apiKey,
+                        ttsModel = ttsModel.ifBlank { "gemini/gemini-3.1-flash-tts-preview" },
+                        voice = voice,
+                        email = email.ifBlank { "ywildan@proton.me" },
+                        language = language.ifBlank { "Indonesian" }
+                    )
+                )
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = { viewModel.closeSettings() }) {
+            Text("Kembali", fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(28.dp))
+    }
+}

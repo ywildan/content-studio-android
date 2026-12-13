@@ -1,0 +1,514 @@
+package io.infomenarik.studio.ui
+
+import android.media.MediaPlayer
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.infomenarik.studio.data.GEMINI_VOICES
+import io.infomenarik.studio.util.formatTime
+import kotlinx.coroutines.delay
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+val STAGE_LABELS = listOf("", "Naskah", "VO", "Arena", "Final")
+
+fun stageLabel(stage: Int): String = STAGE_LABELS.getOrElse(stage) { "Naskah" }
+
+fun formatDate(ms: Long): String =
+    SimpleDateFormat("d MMM, HH:mm", Locale("id", "ID")).format(Date(ms))
+
+@Composable
+fun AppHeader(
+    title: String,
+    kicker: String? = null,
+    onBack: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (onBack != null) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Rounded.ArrowBack, contentDescription = "Kembali")
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            if (kicker != null) {
+                Text(
+                    text = kicker.uppercase(Locale.US),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.6.sp
+                )
+            }
+            Text(
+                text = title.ifBlank { "Tanpa judul" },
+                style = MaterialTheme.typography.headlineMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+    }
+}
+
+@Composable
+fun SectionCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), content = content)
+    }
+}
+
+@Composable
+fun FieldLabel(text: String) {
+    Text(
+        text = text.uppercase(Locale.US),
+        style = MaterialTheme.typography.labelMedium,
+        color = StudioColors.Muted,
+        letterSpacing = 1.2.sp
+    )
+}
+
+@Composable
+fun PrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.height(48.dp),
+        enabled = enabled,
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary
+        )
+    ) {
+        Text(text, fontWeight = FontWeight.ExtraBold)
+    }
+}
+
+@Composable
+fun SecondaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.height(46.dp),
+        enabled = enabled,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
+    ) {
+        Text(text, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+fun LimeButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.height(48.dp),
+        enabled = enabled,
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.secondary,
+            contentColor = MaterialTheme.colorScheme.onSecondary
+        )
+    ) {
+        Text(text, fontWeight = FontWeight.ExtraBold)
+    }
+}
+
+@Composable
+fun InfoBox(
+    text: String,
+    action: (@Composable () -> Unit)? = null
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f))
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onTertiaryContainer
+            )
+            if (action != null) action()
+        }
+    }
+}
+
+@Composable
+fun WarningBox(items: List<String>) {
+    if (items.isEmpty()) return
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                "Perlu dicek:",
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                fontSize = 13.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            items.forEach { item ->
+                Text(
+                    "• $item",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun LinkRow(label: String, url: String, onCopy: (String) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
+            Text(
+                url.ifBlank { "-" },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (url.isBlank()) StudioColors.Muted else StudioColors.Lime,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(onClick = { if (url.isNotBlank()) onCopy(url) }, enabled = url.isNotBlank()) {
+            Icon(Icons.Rounded.ContentCopy, contentDescription = "Salin", modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+fun StageBadge(stage: Int) {
+    val color = when (stage) {
+        1 -> StudioColors.Canvas
+        2 -> StudioColors.Lavender
+        3 -> StudioColors.Cobalt
+        else -> StudioColors.Lime
+    }
+    val textColor = if (stage == 3) StudioColors.SoftWhite else StudioColors.Ink
+    Surface(shape = RoundedCornerShape(7.dp), color = color) {
+        Text(
+            stageLabel(stage).uppercase(Locale.US),
+            color = textColor,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 0.8.sp,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+        )
+    }
+}
+
+@Composable
+fun Stepper(stage: Int, onSelect: (Int) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        for (n in 1..4) {
+            val active = n == stage
+            val done = n < stage
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onSelect(n) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (active) StudioColors.Canvas else StudioColors.Panel,
+                border = BorderStroke(
+                    1.dp,
+                    when {
+                        done -> StudioColors.Lime.copy(alpha = 0.55f)
+                        active -> StudioColors.Canvas
+                        else -> StudioColors.Line
+                    }
+                )
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 7.dp, vertical = 8.dp)) {
+                    Text(
+                        if (done) "✓" else n.toString(),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Black,
+                        color = when {
+                            done -> StudioColors.Lime
+                            active -> StudioColors.Ink
+                            else -> StudioColors.Muted
+                        }
+                    )
+                    Text(
+                        STAGE_LABELS[n],
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = when {
+                            done -> StudioColors.Lime
+                            active -> StudioColors.Ink
+                            else -> StudioColors.Muted
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun BusyBar(label: String) {
+    Surface(color = StudioColors.Panel2) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(label, style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
+        }
+    }
+}
+
+@Composable
+fun AudioPlayer(path: String, version: Long = 0L, modifier: Modifier = Modifier) {
+    var player by remember(path, version) { mutableStateOf<MediaPlayer?>(null) }
+    var ready by remember(path, version) { mutableStateOf(false) }
+    var playing by remember(path, version) { mutableStateOf(false) }
+    var position by remember(path, version) { mutableLongStateOf(0L) }
+    var duration by remember(path, version) { mutableLongStateOf(0L) }
+
+    DisposableEffect(path, version) {
+        val mp = MediaPlayer()
+        val ok = runCatching {
+            mp.setDataSource(path)
+            mp.prepare()
+            duration = mp.duration.toLong().coerceAtLeast(0L)
+            mp.setOnCompletionListener {
+                playing = false
+                position = 0L
+                runCatching { mp.seekTo(0) }
+            }
+            player = mp
+            ready = true
+        }.isSuccess
+        if (!ok) {
+            ready = false
+            player = null
+            runCatching { mp.release() }
+        }
+        onDispose {
+            playing = false
+            runCatching { mp.release() }
+        }
+    }
+
+    LaunchedEffect(playing, version) {
+        while (playing) {
+            position = runCatching { player?.currentPosition?.toLong() ?: 0L }.getOrDefault(0L)
+            delay(250)
+        }
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = StudioColors.Ink,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            if (!File(path).exists()) {
+                Text("File VO tidak ditemukan.", style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
+                return@Column
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = {
+                        val mp = player ?: return@IconButton
+                        if (playing) {
+                            runCatching { mp.pause() }
+                            playing = false
+                        } else {
+                            runCatching { mp.start() }.onSuccess { playing = true }
+                        }
+                    },
+                    enabled = ready
+                ) {
+                    Icon(
+                        if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (playing) "Pause" else "Play",
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                Text(
+                    if (ready) "VO siap diputar" else "Menyiapkan audio...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioColors.Muted
+                )
+            }
+            Slider(
+                value = position.coerceAtMost(duration).toFloat(),
+                onValueChange = { value ->
+                    position = value.toLong()
+                    runCatching { player?.seekTo(value.toInt()) }
+                },
+                valueRange = 0f..(duration.coerceAtLeast(1L)).toFloat(),
+                enabled = ready
+            )
+            Row {
+                Text(formatTime(position), fontSize = 11.sp, color = StudioColors.Muted)
+                Spacer(Modifier.weight(1f))
+                Text(formatTime(duration), fontSize = 11.sp, color = StudioColors.Muted)
+            }
+        }
+    }
+}
+
+@Composable
+fun VoiceDropdown(
+    value: String,
+    enabled: Boolean,
+    onSelect: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(
+            onClick = { expanded = true },
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth().height(46.dp),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Text(value.ifBlank { "Pilih voice" }, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
+            Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 380.dp)
+        ) {
+            GEMINI_VOICES.forEach { voice ->
+                DropdownMenuItem(
+                    text = { Text(voice) },
+                    onClick = {
+                        expanded = false
+                        onSelect(voice)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SelectionBlock(text: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = StudioColors.Canvas
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(310.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp)
+        ) {
+            SelectionContainer {
+                Text(
+                    text = text,
+                    color = StudioColors.Ink,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp
+                )
+            }
+        }
+    }
+}
