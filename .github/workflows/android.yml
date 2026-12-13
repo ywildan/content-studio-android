@@ -51,6 +51,7 @@ jobs:
             ${{ runner.os }}-gradle-
 
       - name: Build debug APK
+        id: build
         run: |
           set +e
           for attempt in 1 2 3; do
@@ -80,20 +81,64 @@ jobs:
             --notes "Log build gagal untuk diagnosa." \
             --prerelease
 
+      - name: Upload APK to GetShared
+        id: gs
+        if: always() && steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          BASE="https://getshared.com"
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+          FILE="app/build/outputs/apk/debug/app-debug.apk"
+          NAME="ContentStudio-debug.apk"
+          SIZE=$(stat -c%s "$FILE")
+          SHA=$(sha256sum "$FILE" | awk '{print $1}')
+          JAR=$(mktemp)
+          curl -sS -c "$JAR" -b "$JAR" -A "$UA" "$BASE/" -o /dev/null
+          GEN=$(curl -sS -c "$JAR" -b "$JAR" -A "$UA" -H "Referer: $BASE/" "$BASE/upload/genid")
+          ID=$(printf '%s' "$GEN" | jq -r '.upload_id // empty')
+          test -n "$ID"
+          REG=$(curl -sS -c "$JAR" -b "$JAR" -A "$UA" -H "Referer: $BASE/" \
+            -F "upload_id=$ID" -F "email_from=ywildan@proton.me" -F "message=" -F "password=" \
+            -F "destruct=no" -F "share=link" -F "expire=2592000" -F "preview=0" \
+            "$BASE/upload/register?src=home")
+          printf '%s' "$REG" | grep -q '"response":"ok"'
+          UP=$(curl -sS -c "$JAR" -b "$JAR" -A "$UA" -H "Referer: $BASE/" \
+            -H "Content-Range: bytes 0-$((SIZE - 1))/$SIZE" \
+            -F "upload_id=$ID" -F "file_uid=${ID}_${SIZE}" -F "files[]=@${FILE};filename=${NAME}" \
+            "$BASE/upload")
+          printf '%s' "$UP" | grep -q '"files"'
+          DONE=$(curl -sS -c "$JAR" -b "$JAR" -A "$UA" -H "Referer: $BASE/" -F "upload_id=$ID" "$BASE/upload/complete")
+          printf '%s' "$DONE" | grep -q '"status":"success"'
+          LINK="$BASE/d/$ID"
+          echo "apk_link=$LINK" >> "$GITHUB_OUTPUT"
+          echo "apk_sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "APK link: $LINK"
+          curl -sSL -A "$UA" -H "Referer: $LINK" "$BASE/handler/download?action=download&download_id=$ID&private_id=0" -o /tmp/gs-verify.apk
+          test "$(stat -c%s /tmp/gs-verify.apk)" = "$SIZE"
+          test "$(sha256sum /tmp/gs-verify.apk | awk '{print $1}')" = "$SHA"
+
       - name: Publish APK release
-        if: success()
+        if: always() && steps.build.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$TAG" \
-            app/build/outputs/apk/debug/app-debug.apk \
-            --title "Content Studio build ${GITHUB_RUN_NUMBER}" \
-            --notes "Debug APK Content Studio. Download dan install di Android." \
-            --prerelease
+          LINK="${{ steps.gs.outputs.apk_link }}"
+          SHA="${{ steps.gs.outputs.apk_sha }}"
+          if [ -n "$LINK" ]; then
+            NOTES=$(printf 'APK via GetShared (berlaku 30 hari):\n%s\n\nSHA-256:\n%s\n\nKalau link GetShared gagal, download artifact content-studio-debug-apk di halaman run Actions ini.' "$LINK" "$SHA")
+          else
+            NOTES=$(printf 'Upload GetShared gagal. Download artifact content-studio-debug-apk di halaman run Actions ini, extract, lalu install app-debug.apk.')
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes "$NOTES"
+          else
+            gh release create "$TAG" --title "Content Studio build ${GITHUB_RUN_NUMBER}" --notes "$NOTES" --prerelease
+          fi
 
       - name: Upload APK
-        if: success()
+        if: always() && steps.build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: content-studio-debug-apk
