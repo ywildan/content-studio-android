@@ -447,6 +447,7 @@ fun AudioPlayer(path: String, version: Long = 0L, modifier: Modifier = Modifier)
                     Text(formatTime(duration), fontSize = 11.sp, color = StudioColors.Muted)
                 }
             }
+        }
     }
 }
 
