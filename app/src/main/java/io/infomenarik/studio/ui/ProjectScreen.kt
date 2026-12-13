@@ -365,9 +365,9 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
     SectionCard {
         FieldLabel("Link hasil upload")
         Spacer(Modifier.height(6.dp))
-        LinkRow("Link VO", project.voLink, ::copy)
+        LinkRow("Link VO", project.voLink) { text -> copy(text) }
         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        LinkRow("Link transkrip", project.transcriptLink, ::copy)
+        LinkRow("Link transkrip", project.transcriptLink) { text -> copy(text) }
     }
 
     Spacer(Modifier.height(12.dp))
@@ -467,9 +467,9 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
 
     Spacer(Modifier.height(12.dp))
     SectionCard {
-        LinkRow("Link VO", project.voLink, ::copy)
+        LinkRow("Link VO", project.voLink) { text -> copy(text) }
         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        LinkRow("Link transkrip", project.transcriptLink, ::copy)
+        LinkRow("Link transkrip", project.transcriptLink) { text -> copy(text) }
     }
 
     Spacer(Modifier.height(12.dp))

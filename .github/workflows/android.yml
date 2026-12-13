@@ -40,7 +40,20 @@ jobs:
           echo "$RUNNER_TEMP/gradle-8.7/bin" >> "$GITHUB_PATH"
 
       - name: Build debug APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          gradle :app:assembleDebug --no-daemon --stacktrace --console=plain 2>&1 | tee build.log
+
+      - name: Publish build log on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ ! -f build.log ]; then echo "No build log" > build.log; fi
+          gh release create "log-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" build.log \
+            --title "Build log ${GITHUB_RUN_NUMBER}" \
+            --notes "Log build gagal untuk diagnosa." \
+            --prerelease
 
       - name: Upload APK
         if: success()
