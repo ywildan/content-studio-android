@@ -54,7 +54,7 @@ fun StudioApp(viewModel: StudioViewModel) {
         snackbarHostState.showSnackbar(message)
     }
 
-    BackHandler(enabled = viewModel.showArena || viewModel.showSettings || viewModel.current != null) {
+    BackHandler(enabled = viewModel.showSettings || viewModel.current != null) {
         viewModel.goBack()
     }
 
@@ -68,7 +68,6 @@ fun StudioApp(viewModel: StudioViewModel) {
             .padding(innerPadding)
 
         when {
-            viewModel.showArena -> ArenaScreen(viewModel, contentModifier)
             viewModel.showSettings -> SettingsScreen(viewModel, contentModifier)
             viewModel.current != null -> ProjectScreen(viewModel, contentModifier)
             else -> ProjectListScreen(viewModel, contentModifier)

@@ -55,8 +55,6 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
     var email by remember { mutableStateOf(initial.email) }
     var language by remember { mutableStateOf(initial.language) }
     var arenaUrl by remember { mutableStateOf(initial.arenaUrl) }
-    var arenaMode by remember { mutableStateOf(initial.arenaMode) }
-    var arenaModel by remember { mutableStateOf(initial.arenaModel) }
     var showKey by remember { mutableStateOf(false) }
 
     fun draft() = AppSettings(
@@ -67,8 +65,8 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
         email = email.ifBlank { "ywildan@proton.me" },
         language = language.ifBlank { "Indonesian" },
         arenaUrl = arenaUrl.ifBlank { "https://arena.ai/chat" },
-        arenaMode = arenaMode.ifBlank { "Direct" },
-        arenaModel = arenaModel.ifBlank { "claude-sonnet-5-5-high" }
+        arenaMode = initial.arenaMode,
+        arenaModel = initial.arenaModel
     )
 
     val latestDraft = rememberUpdatedState(draft())
@@ -278,26 +276,8 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
                 label = { Text("URL Arena") }
             )
             Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = arenaMode,
-                onValueChange = { arenaMode = it.trim() },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text("Mode") },
-                placeholder = { Text("Direct / Compare / Battle") }
-            )
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = arenaModel,
-                onValueChange = { arenaModel = it.trim() },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text("Model") },
-                placeholder = { Text("claude-sonnet-5-5-high") }
-            )
-            Spacer(Modifier.height(8.dp))
             Text(
-                "Default mengikuti screenshot: Direct + claude-sonnet-5-5-high. Login sekali di WebView; login Google bisa diblok. Mode/model dipilih otomatis kalau ketemu, kalau tidak pilih manual di WebView.",
+                "Alur Arena memakai Chrome Custom Tabs: login Chrome-mu otomatis terpakai. Tombol Buka Arena + Salin akan menyalin blok dan membuka arena.ai di Chrome; tinggal paste lalu Send. Auto-send tidak didukung arena.",
                 style = MaterialTheme.typography.bodySmall,
                 color = StudioColors.Muted
             )
@@ -317,8 +297,8 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
                         email = email.ifBlank { "ywildan@proton.me" },
                         language = language.ifBlank { "Indonesian" },
                         arenaUrl = arenaUrl.ifBlank { "https://arena.ai/chat" },
-                        arenaMode = arenaMode.ifBlank { "Direct" },
-                        arenaModel = arenaModel.ifBlank { "claude-sonnet-5-5-high" }
+                        arenaMode = initial.arenaMode,
+                        arenaModel = initial.arenaModel
                     )
                 )
             },

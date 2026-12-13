@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -507,26 +508,19 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
                 enabled = block.isNotBlank()
             )
             PrimaryButton(
-                text = "Buka Arena (auto)",
-                onClick = { viewModel.openArena() },
+                text = "Buka Arena + Salin",
+                onClick = {
+                    clipboard.setText(AnnotatedString(block))
+                    viewModel.notify("Blok disalin. Paste di Chrome, lalu Send.")
+                    openArenaInChrome(context, viewModel.settings.arenaUrl)
+                },
                 modifier = Modifier.weight(1f),
                 enabled = block.isNotBlank()
             )
         }
         Spacer(Modifier.height(8.dp))
-        SecondaryButton(
-            text = "Buka di Chrome",
-            onClick = {
-                openUrl(
-                    context,
-                    viewModel.settings.arenaUrl.ifBlank { "https://arena.ai/chat" }
-                )
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(8.dp))
         Text(
-            "Di WebView: login sekali, cek mode/model, lalu tap Isi & Kirim. Kalau otomatis gagal, pakai Salin + Chrome.",
+            "Chrome Custom Tab memakai login Chrome-mu. Blok sudah disalin; paste di composer lalu Send. Auto-send tidak didukung arena.",
             style = MaterialTheme.typography.bodySmall,
             color = StudioColors.Muted
         )
@@ -700,5 +694,29 @@ private fun StepFinal(
 private fun openUrl(context: Context, url: String) {
     runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
+}
+
+private fun openArenaInChrome(context: Context, rawUrl: String) {
+    var value = rawUrl.trim()
+    if (value.isEmpty()) value = "https://arena.ai/chat"
+    if (!value.startsWith("http://") && !value.startsWith("https://")) {
+        value = "https://$value"
+    }
+    val uri = Uri.parse(value)
+    val chrome = "com.android.chrome"
+    val chromeInstalled = runCatching { context.packageManager.getPackageInfo(chrome, 0) }.isSuccess
+    val customTabsIntent = CustomTabsIntent.Builder()
+        .setShowTitle(true)
+        .build()
+    if (chromeInstalled) customTabsIntent.intent.setPackage(chrome)
+    runCatching {
+        customTabsIntent.launchUrl(context, uri)
+    }.onFailure {
+        runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
     }
 }
