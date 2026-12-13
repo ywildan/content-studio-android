@@ -25,9 +25,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -52,7 +54,27 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
     var voice by remember { mutableStateOf(initial.voice) }
     var email by remember { mutableStateOf(initial.email) }
     var language by remember { mutableStateOf(initial.language) }
+    var arenaUrl by remember { mutableStateOf(initial.arenaUrl) }
+    var arenaMode by remember { mutableStateOf(initial.arenaMode) }
+    var arenaModel by remember { mutableStateOf(initial.arenaModel) }
     var showKey by remember { mutableStateOf(false) }
+
+    fun draft() = AppSettings(
+        routerBase = routerBase,
+        apiKey = apiKey,
+        ttsModel = ttsModel.ifBlank { "gemini/gemini-3.1-flash-tts-preview" },
+        voice = voice,
+        email = email.ifBlank { "ywildan@proton.me" },
+        language = language.ifBlank { "Indonesian" },
+        arenaUrl = arenaUrl.ifBlank { "https://arena.ai/chat" },
+        arenaMode = arenaMode.ifBlank { "Direct" },
+        arenaModel = arenaModel.ifBlank { "claude-sonnet-5-5-high" }
+    )
+
+    val latestDraft = rememberUpdatedState(draft())
+    DisposableEffect(Unit) {
+        onDispose { viewModel.saveSettingsSilently(latestDraft.value) }
+    }
 
     Column(
         modifier = modifier
@@ -91,6 +113,14 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
                 style = MaterialTheme.typography.bodySmall,
                 color = StudioColors.Muted
             )
+            if (apiKey.startsWith("AIza")) {
+                Spacer(Modifier.height(10.dp))
+                WarningBox(listOf("Ini terlihat key Google (AIza...). Yang dibutuhkan key akses 9Router, bukan key Google."))
+            }
+            if (apiKey.startsWith("thk_")) {
+                Spacer(Modifier.height(10.dp))
+                WarningBox(listOf("Ini key provider TokenHarbor. Yang dibutuhkan key akses 9Router dari menu API Keys."))
+            }
         }
 
         Spacer(Modifier.height(12.dp))
@@ -143,6 +173,33 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
                 }
             }
             viewModel.testResult?.let { result ->
+                Spacer(Modifier.height(10.dp))
+                Text(result, style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
+            }
+            Spacer(Modifier.height(8.dp))
+            SecondaryButton(
+                text = "Tes TTS (teks pendek)",
+                onClick = {
+                    viewModel.testTts(
+                        baseUrl = Http.normalizeBase(routerBase),
+                        apiKey = apiKey,
+                        model = ttsModel,
+                        voice = voice,
+                        language = language
+                    )
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = apiKey.isNotBlank() && !viewModel.testingTts
+            )
+            if (viewModel.testingTts) {
+                Spacer(Modifier.height(10.dp))
+                Row {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.size(8.dp))
+                    Text("Menguji TTS...", style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
+                }
+            }
+            viewModel.ttsTestResult?.let { result ->
                 Spacer(Modifier.height(10.dp))
                 Text(result, style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
             }
@@ -208,6 +265,44 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
             )
         }
 
+        Spacer(Modifier.height(12.dp))
+
+        SectionCard {
+            FieldLabel("Arena.ai")
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = arenaUrl,
+                onValueChange = { arenaUrl = it.trim() },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("URL Arena") }
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = arenaMode,
+                onValueChange = { arenaMode = it.trim() },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Mode") },
+                placeholder = { Text("Direct / Compare / Battle") }
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = arenaModel,
+                onValueChange = { arenaModel = it.trim() },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Model") },
+                placeholder = { Text("claude-sonnet-5-5-high") }
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Default mengikuti screenshot: Direct + claude-sonnet-5-5-high. Login sekali di WebView; login Google bisa diblok. Mode/model dipilih otomatis kalau ketemu, kalau tidak pilih manual di WebView.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+        }
+
         Spacer(Modifier.height(16.dp))
 
         PrimaryButton(
@@ -220,7 +315,10 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
                         ttsModel = ttsModel.ifBlank { "gemini/gemini-3.1-flash-tts-preview" },
                         voice = voice,
                         email = email.ifBlank { "ywildan@proton.me" },
-                        language = language.ifBlank { "Indonesian" }
+                        language = language.ifBlank { "Indonesian" },
+                        arenaUrl = arenaUrl.ifBlank { "https://arena.ai/chat" },
+                        arenaMode = arenaMode.ifBlank { "Direct" },
+                        arenaModel = arenaModel.ifBlank { "claude-sonnet-5-5-high" }
                     )
                 )
             },

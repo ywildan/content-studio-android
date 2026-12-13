@@ -26,6 +26,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -280,6 +281,8 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
     val narrationHash = project.narration.sha256()
     val staleAudio = project.audioTextHash.isNotBlank() && project.audioTextHash != narrationHash
     val staleTranscript = project.transcriptTextHash.isNotBlank() && project.transcriptTextHash != narrationHash
+    val apiKey = viewModel.settings.apiKey
+    val keyBlank = apiKey.isBlank()
 
     fun copy(text: String) {
         clipboard.setText(AnnotatedString(text))
@@ -287,6 +290,55 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
     }
 
     SectionCard {
+        Text(
+            "9Router: ${viewModel.settings.routerBase}",
+            style = MaterialTheme.typography.bodySmall,
+            color = StudioColors.Muted
+        )
+        Text(
+            if (keyBlank) "API key: belum diisi" else "API key: terisi",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (keyBlank) MaterialTheme.colorScheme.error else StudioColors.Lime
+        )
+        if (keyBlank) {
+            Spacer(Modifier.height(8.dp))
+            WarningBox(listOf("API key 9Router belum diisi. Buka Pengaturan dan tap Simpan pengaturan."))
+        }
+        if (apiKey.startsWith("AIza")) {
+            Spacer(Modifier.height(8.dp))
+            WarningBox(listOf("Ini key Google (AIza...). VO butuh key akses 9Router, bukan key Google."))
+        }
+        if (apiKey.startsWith("thk_")) {
+            Spacer(Modifier.height(8.dp))
+            WarningBox(listOf("Ini key provider TokenHarbor. VO butuh key akses 9Router dari menu API Keys."))
+        }
+        viewModel.ttsError?.let { error ->
+            Spacer(Modifier.height(8.dp))
+            WarningBox(listOf(error))
+        }
+        if (busy) {
+            Spacer(Modifier.height(10.dp))
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Menyintesis VO... jangan tutup layar.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+        }
+        if (keyBlank || viewModel.ttsError != null) {
+            Spacer(Modifier.height(8.dp))
+            SecondaryButton(
+                text = "Buka Pengaturan",
+                onClick = { viewModel.openSettings() },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
         FieldLabel("Model TTS")
         Spacer(Modifier.height(6.dp))
         OutlinedTextField(
@@ -316,7 +368,11 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
 
         Spacer(Modifier.height(14.dp))
         PrimaryButton(
-            text = if (audioExists) "Buat ulang VO" else "Buat VO",
+            text = when {
+                busy -> "Menyintesis..."
+                audioExists -> "Buat ulang VO"
+                else -> "Buat VO"
+            },
             onClick = { viewModel.synthesize() },
             modifier = Modifier.fillMaxWidth(),
             enabled = !busy
@@ -332,10 +388,6 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
         if (project.narration.isBlank()) {
             Spacer(Modifier.height(10.dp))
             WarningBox(listOf("Narasi masih kosong. Kembali ke tahap Naskah."))
-        }
-        if (viewModel.settings.apiKey.isBlank()) {
-            Spacer(Modifier.height(10.dp))
-            WarningBox(listOf("API key 9Router belum diisi. Buka Pengaturan."))
         }
         if (staleAudio) {
             Spacer(Modifier.height(10.dp))
@@ -455,11 +507,29 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
                 enabled = block.isNotBlank()
             )
             PrimaryButton(
-                text = "Buka arena",
-                onClick = { openUrl(context, "https://lmarena.ai/?chat-modality=video") },
-                modifier = Modifier.weight(1f)
+                text = "Buka Arena (auto)",
+                onClick = { viewModel.openArena() },
+                modifier = Modifier.weight(1f),
+                enabled = block.isNotBlank()
             )
         }
+        Spacer(Modifier.height(8.dp))
+        SecondaryButton(
+            text = "Buka di Chrome",
+            onClick = {
+                openUrl(
+                    context,
+                    viewModel.settings.arenaUrl.ifBlank { "https://arena.ai/chat" }
+                )
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Di WebView: login sekali, cek mode/model, lalu tap Isi & Kirim. Kalau otomatis gagal, pakai Salin + Chrome.",
+            style = MaterialTheme.typography.bodySmall,
+            color = StudioColors.Muted
+        )
     }
 
     Spacer(Modifier.height(12.dp))

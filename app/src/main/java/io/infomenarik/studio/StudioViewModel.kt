@@ -59,6 +59,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     var testResult by mutableStateOf<String?>(null)
         private set
 
+    var showArena by mutableStateOf(false)
+        private set
+
+    var ttsError by mutableStateOf<String?>(null)
+        private set
+
+    var ttsTestResult by mutableStateOf<String?>(null)
+        private set
+
+    var testingTts by mutableStateOf(false)
+        private set
+
     private var saveJob: Job? = null
 
     fun notify(message: String) {
@@ -97,8 +109,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         showSettings = false
     }
 
+    fun openArena() {
+        if (current == null) return
+        saveNow()
+        showArena = true
+    }
+
+    fun closeArena() {
+        showArena = false
+    }
+
     fun goBack() {
         when {
+            showArena -> showArena = false
             showSettings -> showSettings = false
             current != null -> closeProject()
         }
@@ -131,10 +154,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun saveSettings(newSettings: AppSettings) {
+        saveSettingsSilently(newSettings)
+        notify("Pengaturan disimpan")
+    }
+
+    fun saveSettingsSilently(newSettings: AppSettings) {
         val normalized = newSettings.copy(routerBase = Http.normalizeBase(newSettings.routerBase))
         settingsStore.save(normalized)
         settings = normalized
-        notify("Pengaturan disimpan")
     }
 
     fun testRouter(baseUrl: String, apiKey: String) {
@@ -148,6 +175,29 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 error.message ?: "Gagal menghubungi 9Router."
             } finally {
                 testing = false
+            }
+        }
+    }
+
+    fun testTts(baseUrl: String, apiKey: String, model: String, voice: String, language: String) {
+        if (testingTts) return
+        testingTts = true
+        ttsTestResult = null
+        viewModelScope.launch {
+            try {
+                ttsClient.synthesize(
+                    baseUrl = baseUrl,
+                    apiKey = apiKey,
+                    modelBase = model,
+                    voice = voice,
+                    text = "Tes suara Content Studio.",
+                    language = language
+                )
+                ttsTestResult = "TTS OK. Key, URL, dan model valid."
+            } catch (error: Exception) {
+                ttsTestResult = error.message ?: "TTS gagal."
+            } finally {
+                testingTts = false
             }
         }
     }
@@ -167,6 +217,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val model = project.ttsModel.ifBlank { settings.ttsModel }
         val voice = project.voice.ifBlank { settings.voice }
 
+        ttsError = null
         busy = "Menyintesis VO Gemini..."
         viewModelScope.launch {
             try {
@@ -193,9 +244,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
                 saveNow()
+                ttsError = null
                 notify("VO selesai (" + formatBytes(bytes.size.toLong()) + ").")
             } catch (error: Exception) {
-                notify(error.message ?: "TTS gagal.")
+                val message = error.message ?: "TTS gagal."
+                ttsError = message
+                notify(message)
             } finally {
                 busy = null
             }
