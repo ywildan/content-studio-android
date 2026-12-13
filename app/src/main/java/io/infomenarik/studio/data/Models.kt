@@ -19,6 +19,8 @@ data class Project(
     val audioFile: String = "",
     val audioBytes: Long = 0L,
     val audioAt: Long = 0L,
+    val audioModel: String = "",
+    val audioVoice: String = "",
     val audioTextHash: String = "",
     val transcriptTextHash: String = "",
     val stage: Int = 1
@@ -39,6 +41,8 @@ data class Project(
         put("audioFile", audioFile)
         put("audioBytes", audioBytes)
         put("audioAt", audioAt)
+        put("audioModel", audioModel)
+        put("audioVoice", audioVoice)
         put("audioTextHash", audioTextHash)
         put("transcriptTextHash", transcriptTextHash)
         put("stage", stage)
@@ -61,6 +65,8 @@ data class Project(
             audioFile = json.optString("audioFile"),
             audioBytes = json.optLong("audioBytes", 0L),
             audioAt = json.optLong("audioAt", 0L),
+            audioModel = json.optString("audioModel"),
+            audioVoice = json.optString("audioVoice"),
             audioTextHash = json.optString("audioTextHash"),
             transcriptTextHash = json.optString("transcriptTextHash"),
             stage = json.optInt("stage", 1)

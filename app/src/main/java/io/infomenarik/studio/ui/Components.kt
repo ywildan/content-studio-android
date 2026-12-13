@@ -405,48 +405,48 @@ fun AudioPlayer(path: String, version: Long = 0L, modifier: Modifier = Modifier)
         Column(modifier = Modifier.padding(12.dp)) {
             if (!File(path).exists()) {
                 Text("File VO tidak ditemukan.", style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
-                return@Column
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = {
-                        val mp = player ?: return@IconButton
-                        if (playing) {
-                            runCatching { mp.pause() }
-                            playing = false
-                        } else {
-                            runCatching { mp.start() }.onSuccess { playing = true }
-                        }
-                    },
-                    enabled = ready
-                ) {
-                    Icon(
-                        if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (playing) "Pause" else "Play",
-                        modifier = Modifier.size(28.dp)
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            player?.let { mp ->
+                                if (playing) {
+                                    runCatching { mp.pause() }
+                                    playing = false
+                                } else {
+                                    runCatching { mp.start() }.onSuccess { playing = true }
+                                }
+                            }
+                        },
+                        enabled = ready
+                    ) {
+                        Icon(
+                            if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (playing) "Pause" else "Play",
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Text(
+                        if (ready) "VO siap diputar" else "Menyiapkan audio...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StudioColors.Muted
                     )
                 }
-                Text(
-                    if (ready) "VO siap diputar" else "Menyiapkan audio...",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = StudioColors.Muted
+                Slider(
+                    value = position.coerceAtMost(duration).toFloat(),
+                    onValueChange = { value ->
+                        position = value.toLong()
+                        runCatching { player?.seekTo(value.toInt()) }
+                    },
+                    valueRange = 0f..(duration.coerceAtLeast(1L)).toFloat(),
+                    enabled = ready
                 )
+                Row {
+                    Text(formatTime(position), fontSize = 11.sp, color = StudioColors.Muted)
+                    Spacer(Modifier.weight(1f))
+                    Text(formatTime(duration), fontSize = 11.sp, color = StudioColors.Muted)
+                }
             }
-            Slider(
-                value = position.coerceAtMost(duration).toFloat(),
-                onValueChange = { value ->
-                    position = value.toLong()
-                    runCatching { player?.seekTo(value.toInt()) }
-                },
-                valueRange = 0f..(duration.coerceAtLeast(1L)).toFloat(),
-                enabled = ready
-            )
-            Row {
-                Text(formatTime(position), fontSize = 11.sp, color = StudioColors.Muted)
-                Spacer(Modifier.weight(1f))
-                Text(formatTime(duration), fontSize = 11.sp, color = StudioColors.Muted)
-            }
-        }
     }
 }
 

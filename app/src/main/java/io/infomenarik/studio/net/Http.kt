@@ -22,6 +22,11 @@ object Http {
         if (!value.startsWith("http://") && !value.startsWith("https://")) {
             value = "https://$value"
         }
+        val cut = listOf("/dashboard", "/v1")
+            .map { value.indexOf(it) }
+            .filter { it > 0 }
+            .minOrNull()
+        if (cut != null) value = value.substring(0, cut)
         return value.trimEnd('/')
     }
 

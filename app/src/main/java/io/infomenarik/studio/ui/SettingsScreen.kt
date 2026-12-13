@@ -87,7 +87,7 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "Dibuat di dashboard 9Router menu API Keys. Disimpan lokal di HP dan tidak pernah dikirim ke mana pun selain 9Router.",
+                "Ambil dari dashboard 9Router menu API Keys. Ini key akses 9Router, bukan key provider TokenHarbor. Disimpan lokal di HP dan tidak dikirim ke mana pun selain 9Router.",
                 style = MaterialTheme.typography.bodySmall,
                 color = StudioColors.Muted
             )
