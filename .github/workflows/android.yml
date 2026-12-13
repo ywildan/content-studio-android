@@ -39,10 +39,35 @@ jobs:
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/gradle-8.7/bin" >> "$GITHUB_PATH"
 
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', 'gradle.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Build debug APK
         run: |
-          set -o pipefail
-          gradle :app:assembleDebug --no-daemon --stacktrace --console=plain 2>&1 | tee build.log
+          set +e
+          for attempt in 1 2 3; do
+            echo "=== Build attempt $attempt ==="
+            gradle :app:assembleDebug --no-daemon --stacktrace --console=plain 2>&1 | tee -a build.log
+            status=${PIPESTATUS[0]}
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if grep -qE "429 Too Many Requests|Read timed out|Connection reset|Could not GET" build.log; then
+              echo "Transient network/rate-limit error; retrying..."
+              sleep $((attempt * 30))
+            else
+              exit 1
+            fi
+          done
+          exit 1
 
       - name: Publish build log on failure
         if: failure()
@@ -55,14 +80,6 @@ jobs:
             --notes "Log build gagal untuk diagnosa." \
             --prerelease
 
-      - name: Upload APK
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: content-studio-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 30
-
       - name: Publish APK release
         if: success()
         env:
@@ -74,3 +91,11 @@ jobs:
             --title "Content Studio build ${GITHUB_RUN_NUMBER}" \
             --notes "Debug APK Content Studio. Download dan install di Android." \
             --prerelease
+
+      - name: Upload APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: content-studio-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
