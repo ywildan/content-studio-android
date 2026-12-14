@@ -50,8 +50,22 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
-      - name: Restore release keystore
+      - name: Resolve keystore source
+        id: keysrc
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            echo "use_secret=true" >> "$GITHUB_OUTPUT"
+            echo "Using GitHub Secrets for release signing"
+          else
+            echo "use_secret=false" >> "$GITHUB_OUTPUT"
+            echo "GitHub Secrets not set; falling back to cache keystore"
+          fi
+
+      - name: Restore cached release keystore
         id: keystore
+        if: steps.keysrc.outputs.use_secret != 'true'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -60,7 +74,7 @@ jobs:
           key: content-studio-release-keystore-v1
 
       - name: Generate release keystore
-        if: steps.keystore.outputs.cache-hit != 'true'
+        if: steps.keysrc.outputs.use_secret != 'true' && steps.keystore.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           mkdir -p signing
@@ -76,13 +90,28 @@ jobs:
           echo "Generated new release keystore"
 
       - name: Save release keystore cache
-        if: steps.keystore.outputs.cache-hit != 'true'
+        if: steps.keysrc.outputs.use_secret != 'true' && steps.keystore.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
             signing/release.p12
             signing/password.txt
           key: content-studio-release-keystore-v1
+
+      - name: Decode release keystore from secrets
+        if: steps.keysrc.outputs.use_secret == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p signing
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > signing/release.p12
+          printf '%s' "$KEYSTORE_PASSWORD" > signing/password.txt
+          test -s signing/release.p12
+          test -s signing/password.txt
+          openssl pkcs12 -in signing/release.p12 -info -noout -passin "pass:$KEYSTORE_PASSWORD" >/dev/null
+          echo "Release keystore loaded from GitHub Secrets"
 
       - name: Build release APK
         id: build
