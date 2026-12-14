@@ -2,6 +2,7 @@ package io.infomenarik.studio.ui
 
 import android.media.MediaPlayer
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,6 +73,7 @@ fun stageLabel(stage: Int): String = STAGE_LABELS.getOrElse(stage) { "Naskah" }
 fun formatDate(ms: Long): String =
     SimpleDateFormat("d MMM, HH:mm", Locale("id", "ID")).format(Date(ms))
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Modifier.scrollOnFocus(): Modifier {
     val requester = remember { BringIntoViewRequester() }
