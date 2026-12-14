@@ -1,0 +1,19 @@
+name: Keep signing cache
+
+on:
+  schedule:
+    - cron: '23 4 */3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keep:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Touch release keystore cache
+        uses: actions/cache/restore@v4
+        with:
+          path: signing
+          key: content-studio-release-keystore-v1

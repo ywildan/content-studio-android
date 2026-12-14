@@ -92,7 +92,7 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
             OutlinedTextField(
                 value = apiKey,
                 onValueChange = { apiKey = it.trim() },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().scrollOnFocus(),
                 singleLine = true,
                 placeholder = { Text("Tempel API key dari dashboard 9Router") },
                 visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
@@ -129,7 +129,7 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
             OutlinedTextField(
                 value = routerBase,
                 onValueChange = { routerBase = it.trim() },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().scrollOnFocus(),
                 singleLine = true,
                 placeholder = { Text("https://xxxx.abc-tunnel.us") }
             )
@@ -211,7 +211,7 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
             OutlinedTextField(
                 value = ttsModel,
                 onValueChange = { ttsModel = it.trim() },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().scrollOnFocus(),
                 singleLine = true,
                 label = { Text("Model TTS") },
                 placeholder = { Text("gemini/gemini-3.1-flash-tts-preview") }
@@ -230,7 +230,7 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
             OutlinedTextField(
                 value = language,
                 onValueChange = { language = it },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().scrollOnFocus(),
                 singleLine = true,
                 label = { Text("Bahasa") }
             )
@@ -250,7 +250,7 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
             OutlinedTextField(
                 value = email,
                 onValueChange = { email = it.trim() },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().scrollOnFocus(),
                 singleLine = true,
                 label = { Text("Email pengirim") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
@@ -271,7 +271,7 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
             OutlinedTextField(
                 value = arenaUrl,
                 onValueChange = { arenaUrl = it.trim() },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().scrollOnFocus(),
                 singleLine = true,
                 label = { Text("URL Arena") }
             )

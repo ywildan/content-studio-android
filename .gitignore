@@ -4,3 +4,7 @@ local.properties
 .idea/
 *.iml
 .DS_Store
+signing/
+*.p12
+*.keystore
+*.jks

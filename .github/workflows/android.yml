@@ -50,13 +50,52 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
-      - name: Build debug APK
+      - name: Restore release keystore
+        id: keystore
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            signing/release.p12
+            signing/password.txt
+          key: content-studio-release-keystore-v1
+
+      - name: Generate release keystore
+        if: steps.keystore.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p signing
+          PASSWORD=$(openssl rand -hex 24)
+          printf '%s' "$PASSWORD" > signing/password.txt
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 10000 \
+            -subj "/CN=Content Studio/O=Info Menarik/C=ID" \
+            -keyout signing/key.pem -out signing/cert.pem >/dev/null 2>&1
+          openssl pkcs12 -export -name contentstudio \
+            -inkey signing/key.pem -in signing/cert.pem \
+            -out signing/release.p12 -passout "pass:$PASSWORD" >/dev/null 2>&1
+          rm -f signing/key.pem signing/cert.pem
+          echo "Generated new release keystore"
+
+      - name: Save release keystore cache
+        if: steps.keystore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            signing/release.p12
+            signing/password.txt
+          key: content-studio-release-keystore-v1
+
+      - name: Build release APK
         id: build
+        env:
+          RELEASE_STORE_FILE: ${{ github.workspace }}/signing/release.p12
+          RELEASE_KEY_ALIAS: contentstudio
         run: |
           set +e
+          export RELEASE_STORE_PASSWORD="$(cat signing/password.txt)"
+          export RELEASE_KEY_PASSWORD="$RELEASE_STORE_PASSWORD"
           for attempt in 1 2 3; do
             echo "=== Build attempt $attempt ==="
-            gradle :app:assembleDebug --no-daemon --stacktrace --console=plain 2>&1 | tee -a build.log
+            gradle :app:assembleRelease --no-daemon --stacktrace --console=plain 2>&1 | tee -a build.log
             status=${PIPESTATUS[0]}
             if [ "$status" -eq 0 ]; then
               exit 0
@@ -69,6 +108,16 @@ jobs:
             fi
           done
           exit 1
+
+      - name: Verify release signature
+        if: steps.build.outcome == 'success'
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          APKSIGNER=$(find "$SDK_ROOT/build-tools" -name apksigner -type f | sort | tail -n 1)
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       - name: Publish build log on failure
         if: failure()
@@ -83,18 +132,18 @@ jobs:
 
       - name: Upload APK to GetShared
         id: gs
-        if: always()
+        if: steps.build.outcome == 'success'
         continue-on-error: true
         run: |
           set -euo pipefail
-          if [ ! -f app/build/outputs/apk/debug/app-debug.apk ]; then
+          FILE="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$FILE" ]; then
             echo "APK tidak ada; build gagal."
             exit 1
           fi
           BASE="https://getshared.com"
           UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-          FILE="app/build/outputs/apk/debug/app-debug.apk"
-          NAME="ContentStudio-debug.apk"
+          NAME="ContentStudio-release.apk"
           SIZE=$(stat -c%s "$FILE")
           SHA=$(sha256sum "$FILE" | awk '{print $1}')
           JAR=$(mktemp)
@@ -123,32 +172,33 @@ jobs:
           test "$(sha256sum /tmp/gs-verify.apk | awk '{print $1}')" = "$SHA"
 
       - name: Publish APK release
-        if: always()
+        if: steps.build.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [ ! -f app/build/outputs/apk/debug/app-debug.apk ]; then
-            echo "APK tidak ada; lewati release."
-            exit 0
-          fi
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
           TAG="build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           LINK="${{ steps.gs.outputs.apk_link }}"
           SHA="${{ steps.gs.outputs.apk_sha }}"
           if [ -n "$LINK" ]; then
-            NOTES=$(printf 'APK via GetShared (berlaku 30 hari):\n%s\n\nSHA-256:\n%s\n\nKalau link GetShared gagal, download artifact content-studio-debug-apk di halaman run Actions ini.' "$LINK" "$SHA")
+            NOTES=$(printf 'APK release signed via GetShared (berlaku 30 hari):\n%s\n\nSHA-256:\n%s\n\nAsset release GitHub: ContentStudio-release.apk' "$LINK" "$SHA")
           else
-            NOTES=$(printf 'Upload GetShared gagal. Download artifact content-studio-debug-apk di halaman run Actions ini, extract, lalu install app-debug.apk.')
+            NOTES=$(printf 'APK release signed tersedia sebagai asset release: ContentStudio-release.apk')
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --notes "$NOTES"
           else
             gh release create "$TAG" --title "Content Studio build ${GITHUB_RUN_NUMBER}" --notes "$NOTES" --prerelease
           fi
+          cp "$APK" "ContentStudio-release.apk"
+          gh release upload "$TAG" "ContentStudio-release.apk" --clobber
+          echo "Release asset uploaded: $TAG"
 
-      - name: Upload APK
-        if: always()
+      - name: Upload APK artifact
+        if: steps.build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: content-studio-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: content-studio-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           retention-days: 30

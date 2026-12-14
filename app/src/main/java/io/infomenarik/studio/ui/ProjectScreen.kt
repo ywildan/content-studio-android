@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -43,8 +44,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -147,7 +150,7 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
         OutlinedTextField(
             value = title,
             onValueChange = { title = it; persist() },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().scrollOnFocus(),
             singleLine = true
         )
 
@@ -188,9 +191,9 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
         OutlinedTextField(
             value = narration,
             onValueChange = { narration = it; persist() },
-            modifier = Modifier.fillMaxWidth(),
-            minLines = 6,
-            maxLines = 12,
+            modifier = Modifier.fillMaxWidth().scrollOnFocus(),
+            minLines = 3,
+            maxLines = 6,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             placeholder = { Text("Tempel narasi dari ChatGPT di sini...") }
         )
@@ -206,15 +209,6 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
             )
         }
         Spacer(Modifier.height(6.dp))
-        OutlinedTextField(
-            value = masterPrompt,
-            onValueChange = { masterPrompt = it; persist() },
-            modifier = Modifier.fillMaxWidth(),
-            minLines = 10,
-            maxLines = 20,
-            placeholder = { Text("Tempel MASTER PROMPT dari ChatGPT di sini...") }
-        )
-        Spacer(Modifier.height(8.dp))
         SecondaryButton(
             text = "Tempel master prompt",
             onClick = {
@@ -229,6 +223,15 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
             },
             modifier = Modifier.fillMaxWidth()
         )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = masterPrompt,
+            onValueChange = { masterPrompt = it; persist() },
+            modifier = Modifier.fillMaxWidth().scrollOnFocus(),
+            minLines = 4,
+            maxLines = 7,
+            placeholder = { Text("Tempel MASTER PROMPT dari ChatGPT di sini...") }
+        )
 
         Spacer(Modifier.height(10.dp))
         TextButton(onClick = { showOptional = !showOptional }) {
@@ -238,9 +241,9 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
             OutlinedTextField(
                 value = promptNarration,
                 onValueChange = { promptNarration = it; persist() },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 3,
-                maxLines = 6,
+                modifier = Modifier.fillMaxWidth().scrollOnFocus(),
+                minLines = 2,
+                maxLines = 3,
                 placeholder = { Text("Kalau ada prompt narasi terpisah...") }
             )
         }
@@ -270,6 +273,7 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
 @Composable
 private fun StepVoice(viewModel: StudioViewModel, project: Project) {
     val clipboard = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
     var model by rememberSaveable(project.id) {
         mutableStateOf(project.ttsModel.ifBlank { viewModel.settings.ttsModel })
     }
@@ -348,8 +352,10 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
                 model = value
                 viewModel.update { it.copy(ttsModel = value) }
             },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().scrollOnFocus(),
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
             placeholder = { Text("gemini/gemini-3.1-flash-tts-preview") }
         )
         Spacer(Modifier.height(4.dp))
@@ -561,6 +567,7 @@ private fun StepFinal(
     onDelete: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
     var manualLink by rememberSaveable(project.id) { mutableStateOf(project.videoLink) }
     val busy = viewModel.busy != null
 
@@ -635,8 +642,15 @@ private fun StepFinal(
         OutlinedTextField(
             value = manualLink,
             onValueChange = { manualLink = it },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().scrollOnFocus(),
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    viewModel.setVideoLink(manualLink)
+                    focusManager.clearFocus()
+                }
+            ),
             placeholder = { Text("https://getshared.com/d/...") }
         )
         Spacer(Modifier.height(8.dp))
