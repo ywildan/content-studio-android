@@ -458,7 +458,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun friendlyVmError(error: Exception): String = when (error) {
+    private fun friendlyVmError(error: Throwable): String = when (error) {
         is InstaboxException -> error.message ?: "Gagal menyiapkan mesin VM."
         is UnknownHostException -> "Tidak ada koneksi internet / host tidak ditemukan."
         is SocketTimeoutException -> "Koneksi ke Instabox/9Router timeout. Coba lagi."
