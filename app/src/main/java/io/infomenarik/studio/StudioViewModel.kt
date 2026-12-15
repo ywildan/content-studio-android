@@ -105,6 +105,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         .build()
 
     private var vmJob: Job? = null
+    private var vmRefreshJob: Job? = null
+    private var vmMonitorJob: Job? = null
+    private var vmPollClient: InstaboxClient? = null
+    private var vmPollKey: String = ""
     private var pendingStage: Int? = null
     private var pendingKeepalive = false
 
@@ -216,6 +220,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         ) {
             vmJob?.cancel()
             vmJob = null
+            vmRefreshJob?.cancel()
+            vmRefreshJob = null
             pendingStage = null
             pendingKeepalive = false
             keepaliveNotice = null
@@ -263,8 +269,91 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun startVmIfNeeded() {
         if (vmJob?.isActive == true) return
-        if (vmState.phase == VmPhase.READY) return
+        if (vmState.phase == VmPhase.READY) {
+            refreshVmStatus()
+            return
+        }
         launchVmPrepare(null)
+    }
+
+    fun startVmMonitor() {
+        if (vmMonitorJob?.isActive == true) return
+        vmMonitorJob = viewModelScope.launch {
+            while (true) {
+                refreshVmStatus()
+                delay(10_000)
+            }
+        }
+    }
+
+    fun stopVmMonitor() {
+        vmMonitorJob?.cancel()
+        vmMonitorJob = null
+    }
+
+    fun refreshVmStatus() {
+        if (vmJob?.isActive == true) return
+        if (vmRefreshJob?.isActive == true) return
+        val cfg = settings
+        val apiKey = cfg.instaboxApiKey.trim()
+        val machineId = cfg.instaboxMachineId.trim()
+        if (apiKey.isBlank() || machineId.isBlank()) return
+        val client = vmPollClient?.takeIf { vmPollKey == apiKey }
+            ?: InstaboxClient(apiKey).also {
+                vmPollClient = it
+                vmPollKey = apiKey
+            }
+        vmRefreshJob = viewModelScope.launch {
+            val machine = try {
+                client.getMachine(machineId)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                return@launch
+            }
+            if (vmJob?.isActive == true) return@launch
+            when (machine.state) {
+                "running" -> {
+                    if (vmState.phase == VmPhase.PAUSED || vmState.phase == VmPhase.STOPPED ||
+                        vmState.phase == VmPhase.IDLE || vmState.phase == VmPhase.STARTING
+                    ) {
+                        launchVmPrepare(null)
+                    }
+                }
+                "suspended", "suspending" -> {
+                    if (vmState.phase != VmPhase.PAUSED && vmState.phase != VmPhase.ERROR) {
+                        vmState = VmState(
+                            VmPhase.PAUSED,
+                            "Mesin VM dijeda (pause). Tekan \"Hidupkan VM + skrip anti-idle\" untuk melanjutkan."
+                        )
+                    }
+                }
+                "stopped", "stopping" -> {
+                    if (vmState.phase != VmPhase.STOPPED && vmState.phase != VmPhase.ERROR) {
+                        vmState = VmState(
+                            VmPhase.STOPPED,
+                            "Mesin VM mati. Tekan \"Hidupkan VM + skrip anti-idle\" untuk menyalakan."
+                        )
+                    }
+                }
+                "error", "deleted" -> {
+                    val detail = "Mesin VM dalam state ${machine.state}. Cek dashboard Instabox."
+                    if (vmState.phase != VmPhase.ERROR || vmState.detail != detail) {
+                        vmState = VmState(VmPhase.ERROR, detail)
+                    }
+                }
+                "starting", "resuming", "creating" -> {
+                    if (vmState.phase == VmPhase.READY || vmState.phase == VmPhase.PAUSED || vmState.phase == VmPhase.STOPPED) {
+                        vmState = VmState(VmPhase.STARTING, "Mesin VM sedang dinyalakan...")
+                    }
+                }
+                else -> {
+                    if (vmState.phase == VmPhase.READY) {
+                        vmState = VmState(VmPhase.PAUSED, "Mesin VM dalam kondisi ${machine.state}.")
+                    }
+                }
+            }
+        }
     }
 
     fun nextFromScript() {

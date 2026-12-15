@@ -37,12 +37,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -156,6 +160,24 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
 
     LaunchedEffect(project.id) {
         viewModel.startVmIfNeeded()
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, project.id) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.startVmMonitor()
+                Lifecycle.Event.ON_PAUSE -> viewModel.stopVmMonitor()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            viewModel.startVmMonitor()
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.stopVmMonitor()
+        }
     }
 
     VmStatusCard(
@@ -318,12 +340,13 @@ private fun VmStatusCard(
                         VmPhase.WAITING_ROUTER -> "Menunggu 9Router..."
                         VmPhase.STOPPING -> "Mematikan mesin..."
                         VmPhase.STOPPED -> "Mesin VM dimatikan"
+                        VmPhase.PAUSED -> "Mesin VM dijeda (pause)"
                         VmPhase.ERROR -> "Gagal disiapkan"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = when (state.phase) {
                         VmPhase.READY -> StudioColors.Lime
-                        VmPhase.ERROR -> MaterialTheme.colorScheme.error
+                        VmPhase.ERROR, VmPhase.PAUSED -> MaterialTheme.colorScheme.error
                         VmPhase.STOPPED -> StudioColors.Muted
                         else -> MaterialTheme.colorScheme.onSurface
                     }
@@ -341,12 +364,13 @@ private fun VmStatusCard(
                         )
                     }
                 }
-                VmPhase.ERROR, VmPhase.STOPPED -> Unit
+                VmPhase.ERROR, VmPhase.STOPPED, VmPhase.PAUSED -> Unit
                 else -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
             }
         }
         if (state.phase == VmPhase.CHECKING || state.phase == VmPhase.STARTING ||
-            state.phase == VmPhase.WAITING_ROUTER || state.phase == VmPhase.STOPPING
+            state.phase == VmPhase.WAITING_ROUTER || state.phase == VmPhase.STOPPING ||
+            state.phase == VmPhase.PAUSED || state.phase == VmPhase.STOPPED
         ) {
             if (state.detail.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
@@ -364,7 +388,7 @@ private fun VmStatusCard(
         }
         Spacer(Modifier.height(10.dp))
         SecondaryButton(
-            text = if (state.phase == VmPhase.STOPPED || state.phase == VmPhase.ERROR) {
+            text = if (state.phase == VmPhase.STOPPED || state.phase == VmPhase.PAUSED || state.phase == VmPhase.ERROR) {
                 "Hidupkan VM + skrip anti-idle"
             } else {
                 "Jalankan skrip anti-idle"

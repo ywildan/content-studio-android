@@ -8,6 +8,7 @@ enum class VmPhase {
     READY,
     STOPPING,
     STOPPED,
+    PAUSED,
     ERROR
 }
 

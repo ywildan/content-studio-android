@@ -136,7 +136,7 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
                 onValueChange = { routerBase = it.trim() },
                 modifier = Modifier.fillMaxWidth().scrollOnFocus(),
                 singleLine = true,
-                placeholder = { Text("https://xxxx.abc-tunnel.us") }
+                placeholder = { Text("https://router.neuraly.web.id") }
             )
             Spacer(Modifier.height(8.dp))
             Text(
