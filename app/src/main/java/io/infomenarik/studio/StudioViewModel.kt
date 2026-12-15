@@ -268,6 +268,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun nextFromScript() {
+        if (vmState.phase == VmPhase.STOPPING) {
+            notify("Mesin sedang dimatikan. Tunggu sebentar.")
+            return
+        }
         if (vmJob?.isActive == true) {
             pendingStage = 2
             return
@@ -282,6 +286,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun runKeepalive() {
+        if (vmState.phase == VmPhase.STOPPING) {
+            notify("Mesin sedang dimatikan. Tunggu sebentar.")
+            return
+        }
         if (vmJob?.isActive == true) {
             pendingKeepalive = true
             keepaliveNotice = "Skrip anti-idle akan dijalankan setelah mesin siap..."
@@ -290,6 +298,64 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         pendingKeepalive = true
         keepaliveNotice = "Menyiapkan mesin dan skrip anti-idle..."
         launchVmPrepare(null)
+    }
+
+    fun stopVm() {
+        if (vmState.phase == VmPhase.STOPPING || vmState.phase == VmPhase.STOPPED) return
+        val cfg = settings
+        if (cfg.instaboxApiKey.isBlank()) {
+            vmState = VmState(VmPhase.ERROR, "API key Instabox belum diisi. Buka Pengaturan untuk mengisinya.")
+            return
+        }
+        if (cfg.instaboxMachineId.isBlank()) {
+            vmState = VmState(VmPhase.ERROR, "Machine ID Instabox belum diisi. Buka Pengaturan.")
+            return
+        }
+        vmJob?.cancel()
+        vmJob = null
+        pendingStage = null
+        pendingKeepalive = false
+        keepaliveNotice = null
+        val apiKey = cfg.instaboxApiKey
+        val machineId = cfg.instaboxMachineId
+        vmJob = viewModelScope.launch {
+            try {
+                val client = InstaboxClient(apiKey)
+                vmState = VmState(VmPhase.STOPPING, "Mengecek status mesin VM...")
+                var machine = client.getMachine(machineId)
+                var guard = 0
+                while (machine.state !in listOf("running", "suspended", "stopped") && guard < 60) {
+                    vmState = VmState(VmPhase.STOPPING, "Menunggu operasi mesin selesai...")
+                    delay(1500)
+                    machine = client.getMachine(machineId)
+                    guard++
+                }
+                if (machine.state == "stopped") {
+                    vmState = VmState(VmPhase.STOPPED, "Mesin VM sudah mati.")
+                    return@launch
+                }
+                if (machine.state == "suspended") {
+                    vmState = VmState(VmPhase.STOPPING, "Melanjutkan mesin untuk dimatikan...")
+                    val resumeOp = client.resumeMachine(machineId)
+                    followOperation(client, resumeOp) { detail -> vmState = VmState(VmPhase.STOPPING, detail) }
+                    waitMachineRunning(client, machineId) { detail -> vmState = VmState(VmPhase.STOPPING, detail) }
+                }
+                val current = client.getMachine(machineId)
+                if (current.state != "running") {
+                    throw IllegalStateException("Mesin VM tidak bisa dimatikan dari state ${current.state}.")
+                }
+                vmState = VmState(VmPhase.STOPPING, "Mematikan mesin VM...")
+                val stopOp = client.stopMachine(machineId)
+                followOperation(client, stopOp) { detail -> vmState = VmState(VmPhase.STOPPING, detail) }
+                waitMachineStopped(client, machineId) { detail -> vmState = VmState(VmPhase.STOPPING, detail) }
+                vmState = VmState(VmPhase.STOPPED, "Mesin VM dimatikan.")
+                notify("Mesin VM dimatikan.")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                vmState = VmState(VmPhase.ERROR, friendlyVmError(error))
+            }
+        }
     }
 
     fun ensureArenaLink(force: Boolean = false) {
@@ -533,6 +599,26 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             if (System.currentTimeMillis() >= deadline) return false
             delay(2000)
         }
+    }
+
+    private suspend fun waitMachineStopped(
+        client: InstaboxClient,
+        machineId: String,
+        onProgress: (String) -> Unit
+    ): MachineInfo {
+        val deadline = System.currentTimeMillis() + 4 * 60_000
+        while (System.currentTimeMillis() < deadline) {
+            val machine = client.getMachine(machineId)
+            when (machine.state) {
+                "stopped" -> return machine
+                "stopping" -> onProgress("Mematikan mesin VM...")
+                "running" -> onProgress("Menunggu mesin berhenti...")
+                "error", "deleted" -> throw IllegalStateException("Mesin VM dalam state ${machine.state}.")
+                else -> onProgress("Menunggu mesin berhenti (${machine.state})...")
+            }
+            delay(1500)
+        }
+        throw IllegalStateException("Mesin VM belum berhenti setelah 4 menit.")
     }
 
     private fun friendlyOperationError(op: OperationInfo): String? {

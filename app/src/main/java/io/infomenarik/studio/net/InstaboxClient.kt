@@ -60,6 +60,8 @@ class InstaboxClient(private val apiKey: String) {
 
     suspend fun resumeMachine(id: String): OperationInfo = postAction(id, "resume")
 
+    suspend fun stopMachine(id: String): OperationInfo = postAction(id, "stop")
+
     suspend fun getOperation(id: String): OperationInfo = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url("$base/v1/operations/${id.trim()}")

@@ -163,7 +163,8 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
         keepaliveNotice = keepaliveNotice,
         onRetry = { viewModel.retryVm() },
         onOpenSettings = { viewModel.openSettings() },
-        onRunKeepalive = { viewModel.runKeepalive() }
+        onRunKeepalive = { viewModel.runKeepalive() },
+        onStopVm = { viewModel.stopVm() }
     )
     Spacer(Modifier.height(12.dp))
 
@@ -299,8 +300,10 @@ private fun VmStatusCard(
     keepaliveNotice: String?,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
-    onRunKeepalive: () -> Unit
+    onRunKeepalive: () -> Unit,
+    onStopVm: () -> Unit
 ) {
+    var showStopDialog by remember { mutableStateOf(false) }
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
@@ -313,12 +316,15 @@ private fun VmStatusCard(
                         VmPhase.CHECKING -> "Mengecek mesin..."
                         VmPhase.STARTING -> "Menyalakan mesin..."
                         VmPhase.WAITING_ROUTER -> "Menunggu 9Router..."
+                        VmPhase.STOPPING -> "Mematikan mesin..."
+                        VmPhase.STOPPED -> "Mesin VM dimatikan"
                         VmPhase.ERROR -> "Gagal disiapkan"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = when (state.phase) {
                         VmPhase.READY -> StudioColors.Lime
                         VmPhase.ERROR -> MaterialTheme.colorScheme.error
+                        VmPhase.STOPPED -> StudioColors.Muted
                         else -> MaterialTheme.colorScheme.onSurface
                     }
                 )
@@ -335,11 +341,13 @@ private fun VmStatusCard(
                         )
                     }
                 }
-                VmPhase.ERROR -> Unit
+                VmPhase.ERROR, VmPhase.STOPPED -> Unit
                 else -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
             }
         }
-        if (state.phase == VmPhase.CHECKING || state.phase == VmPhase.STARTING || state.phase == VmPhase.WAITING_ROUTER) {
+        if (state.phase == VmPhase.CHECKING || state.phase == VmPhase.STARTING ||
+            state.phase == VmPhase.WAITING_ROUTER || state.phase == VmPhase.STOPPING
+        ) {
             if (state.detail.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Text(state.detail, style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
@@ -356,7 +364,11 @@ private fun VmStatusCard(
         }
         Spacer(Modifier.height(10.dp))
         SecondaryButton(
-            text = "Jalankan skrip anti-idle",
+            text = if (state.phase == VmPhase.STOPPED || state.phase == VmPhase.ERROR) {
+                "Hidupkan VM + skrip anti-idle"
+            } else {
+                "Jalankan skrip anti-idle"
+            },
             onClick = onRunKeepalive,
             modifier = Modifier.fillMaxWidth()
         )
@@ -368,6 +380,33 @@ private fun VmStatusCard(
                 color = StudioColors.Muted
             )
         }
+        if (state.phase == VmPhase.READY) {
+            Spacer(Modifier.height(2.dp))
+            TextButton(onClick = { showStopDialog = true }) {
+                Text("Matikan mesin VM", color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+    if (showStopDialog) {
+        AlertDialog(
+            onDismissRequest = { showStopDialog = false },
+            title = { Text("Matikan mesin VM?") },
+            text = { Text("Mesin VM akan dihentikan. Kamu bisa menyalakannya lagi dari tahap Naskah saat diperlukan.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showStopDialog = false
+                        onStopVm()
+                    }
+                ) {
+                    Text("Matikan", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStopDialog = false }) { Text("Batal") }
+            },
+            containerColor = StudioColors.Panel
+        )
     }
 }
 

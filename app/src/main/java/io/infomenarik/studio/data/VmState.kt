@@ -6,6 +6,8 @@ enum class VmPhase {
     STARTING,
     WAITING_ROUTER,
     READY,
+    STOPPING,
+    STOPPED,
     ERROR
 }
 
