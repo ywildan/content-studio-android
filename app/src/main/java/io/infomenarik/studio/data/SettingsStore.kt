@@ -11,7 +11,9 @@ data class AppSettings(
     val language: String = "Indonesian",
     val arenaUrl: String = "https://arena.ai/chat",
     val arenaMode: String = "Direct",
-    val arenaModel: String = "claude-sonnet-5-5-high"
+    val arenaModel: String = "claude-sonnet-5-5-high",
+    val instaboxApiKey: String = "",
+    val instaboxMachineId: String = "m_agrgme5izyurkkq4csjvxb3sye"
 )
 
 class SettingsStore(context: Context) {
@@ -26,7 +28,9 @@ class SettingsStore(context: Context) {
         language = prefs.getString("language", null) ?: AppSettings().language,
         arenaUrl = prefs.getString("arenaUrl", null) ?: AppSettings().arenaUrl,
         arenaMode = prefs.getString("arenaMode", null) ?: AppSettings().arenaMode,
-        arenaModel = prefs.getString("arenaModel", null) ?: AppSettings().arenaModel
+        arenaModel = prefs.getString("arenaModel", null) ?: AppSettings().arenaModel,
+        instaboxApiKey = prefs.getString("instaboxApiKey", "").orEmpty(),
+        instaboxMachineId = prefs.getString("instaboxMachineId", null) ?: AppSettings().instaboxMachineId
     )
 
     fun save(settings: AppSettings) {
@@ -40,6 +44,8 @@ class SettingsStore(context: Context) {
             .putString("arenaUrl", settings.arenaUrl)
             .putString("arenaMode", settings.arenaMode)
             .putString("arenaModel", settings.arenaModel)
+            .putString("instaboxApiKey", settings.instaboxApiKey)
+            .putString("instaboxMachineId", settings.instaboxMachineId)
             .apply()
     }
 }

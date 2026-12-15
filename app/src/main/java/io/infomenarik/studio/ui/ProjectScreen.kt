@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -54,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.infomenarik.studio.StudioViewModel
 import io.infomenarik.studio.data.Project
+import io.infomenarik.studio.data.VmPhase
+import io.infomenarik.studio.data.VmState
 import io.infomenarik.studio.util.buildArenaBlock
 import io.infomenarik.studio.util.estimatedSeconds
 import io.infomenarik.studio.util.formatBytes
@@ -127,6 +132,7 @@ fun ProjectScreen(viewModel: StudioViewModel, modifier: Modifier) {
 private fun StepScript(viewModel: StudioViewModel, project: Project) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val vmState = viewModel.vmState
     var title by rememberSaveable(project.id) { mutableStateOf(project.title) }
     var narration by rememberSaveable(project.id) { mutableStateOf(project.narration) }
     var masterPrompt by rememberSaveable(project.id) { mutableStateOf(project.masterPrompt) }
@@ -143,6 +149,17 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
             )
         }
     }
+
+    LaunchedEffect(project.id) {
+        viewModel.startVmIfNeeded()
+    }
+
+    VmStatusCard(
+        state = vmState,
+        onRetry = { viewModel.retryVm() },
+        onOpenSettings = { viewModel.openSettings() }
+    )
+    Spacer(Modifier.height(12.dp))
 
     SectionCard {
         FieldLabel("Judul video")
@@ -264,10 +281,72 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
         text = "Lanjut ke Voice-over",
         onClick = {
             viewModel.saveNow()
-            viewModel.setStage(2)
+            viewModel.nextFromScript()
         },
         modifier = Modifier.fillMaxWidth()
     )
+}
+
+@Composable
+private fun VmStatusCard(
+    state: VmState,
+    onRetry: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    SectionCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                FieldLabel("Mesin VM (9Router)")
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    when (state.phase) {
+                        VmPhase.READY -> "Aktif · 9Router siap"
+                        VmPhase.IDLE -> "Menyiapkan..."
+                        VmPhase.CHECKING -> "Mengecek mesin..."
+                        VmPhase.STARTING -> "Menyalakan mesin..."
+                        VmPhase.WAITING_ROUTER -> "Menunggu 9Router..."
+                        VmPhase.ERROR -> "Gagal disiapkan"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = when (state.phase) {
+                        VmPhase.READY -> StudioColors.Lime
+                        VmPhase.ERROR -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
+                )
+            }
+            when (state.phase) {
+                VmPhase.READY -> {
+                    Surface(shape = RoundedCornerShape(99.dp), color = StudioColors.Lime) {
+                        Text(
+                            "SIAP",
+                            color = StudioColors.Ink,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+                VmPhase.ERROR -> Unit
+                else -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            }
+        }
+        if (state.phase == VmPhase.CHECKING || state.phase == VmPhase.STARTING || state.phase == VmPhase.WAITING_ROUTER) {
+            if (state.detail.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(state.detail, style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
+            }
+        }
+        if (state.phase == VmPhase.ERROR) {
+            Spacer(Modifier.height(8.dp))
+            WarningBox(listOf(state.detail.ifBlank { "Mesin VM gagal disiapkan." }))
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryButton("Coba lagi", onRetry, Modifier.weight(1f))
+                SecondaryButton("Buka Pengaturan", onOpenSettings, Modifier.weight(1f))
+            }
+        }
+    }
 }
 
 @Composable

@@ -56,6 +56,9 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
     var language by remember { mutableStateOf(initial.language) }
     var arenaUrl by remember { mutableStateOf(initial.arenaUrl) }
     var showKey by remember { mutableStateOf(false) }
+    var instaboxApiKey by remember { mutableStateOf(initial.instaboxApiKey) }
+    var instaboxMachineId by remember { mutableStateOf(initial.instaboxMachineId) }
+    var showInstaboxKey by remember { mutableStateOf(false) }
 
     fun draft() = AppSettings(
         routerBase = routerBase,
@@ -66,7 +69,9 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
         language = language.ifBlank { "Indonesian" },
         arenaUrl = arenaUrl.ifBlank { "https://arena.ai/chat" },
         arenaMode = initial.arenaMode,
-        arenaModel = initial.arenaModel
+        arenaModel = initial.arenaModel,
+        instaboxApiKey = instaboxApiKey,
+        instaboxMachineId = instaboxMachineId.ifBlank { "m_agrgme5izyurkkq4csjvxb3sye" }
     )
 
     val latestDraft = rememberUpdatedState(draft())
@@ -206,6 +211,55 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
         Spacer(Modifier.height(12.dp))
 
         SectionCard {
+            FieldLabel("Mesin VM (Instabox)")
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = instaboxApiKey,
+                onValueChange = { instaboxApiKey = it.trim() },
+                modifier = Modifier.fillMaxWidth().scrollOnFocus(),
+                singleLine = true,
+                label = { Text("API key Instabox") },
+                placeholder = { Text("ibk_...") },
+                visualTransformation = if (showInstaboxKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showInstaboxKey = !showInstaboxKey }) {
+                        Icon(
+                            if (showInstaboxKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (showInstaboxKey) "Sembunyikan" else "Tampilkan"
+                        )
+                    }
+                }
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Dipakai di tahap Naskah untuk menyalakan mesin VM 9Router. Disimpan lokal di HP; jangan dibagikan.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+            if (instaboxApiKey.isNotBlank() && !instaboxApiKey.startsWith("ibk_")) {
+                Spacer(Modifier.height(8.dp))
+                WarningBox(listOf("API key Instabox biasanya diawali ibk_."))
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = instaboxMachineId,
+                onValueChange = { instaboxMachineId = it.trim() },
+                modifier = Modifier.fillMaxWidth().scrollOnFocus(),
+                singleLine = true,
+                label = { Text("Machine ID") },
+                placeholder = { Text("m_...") }
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Default: m_agrgme5izyurkkq4csjvxb3sye (VM 9Router).",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        SectionCard {
             FieldLabel("Gemini TTS")
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
@@ -298,7 +352,9 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
                         language = language.ifBlank { "Indonesian" },
                         arenaUrl = arenaUrl.ifBlank { "https://arena.ai/chat" },
                         arenaMode = initial.arenaMode,
-                        arenaModel = initial.arenaModel
+                        arenaModel = initial.arenaModel,
+                        instaboxApiKey = instaboxApiKey,
+                        instaboxMachineId = instaboxMachineId.ifBlank { "m_agrgme5izyurkkq4csjvxb3sye" }
                     )
                 )
             },
