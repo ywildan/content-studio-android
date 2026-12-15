@@ -84,8 +84,6 @@ fun ProjectScreen(viewModel: StudioViewModel, modifier: Modifier) {
                 }
             )
         }
-        Stepper(project.stage) { viewModel.setStage(it) }
-        Spacer(Modifier.height(10.dp))
 
         Column(
             modifier = Modifier
@@ -103,6 +101,11 @@ fun ProjectScreen(viewModel: StudioViewModel, modifier: Modifier) {
         }
 
         if (viewModel.busy != null) BusyBar(viewModel.busy!!)
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Spacer(Modifier.height(10.dp))
+        Stepper(project.stage) { viewModel.setStage(it) }
+        Spacer(Modifier.height(8.dp))
     }
 
     if (showDeleteDialog) {
@@ -551,38 +554,48 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
 private fun StepArena(viewModel: StudioViewModel, project: Project) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    val block = buildArenaBlock(project.voLink, project.masterPrompt)
+    val fullBlock = buildArenaBlock(project.voLink, project.masterPrompt)
+    val blockHash = fullBlock.sha256()
+    val linkFresh = project.arenaLink.isNotBlank() && project.arenaLinkHash == blockHash
+    val linkBusy = viewModel.arenaLinkBusy
+    val linkError = viewModel.arenaLinkError
 
     fun copy(text: String) {
         clipboard.setText(AnnotatedString(text))
         viewModel.notify("Disalin.")
     }
 
+    LaunchedEffect(project.id, project.voLink, project.masterPrompt, project.arenaLinkHash) {
+        if (project.voLink.isNotBlank() && project.masterPrompt.isNotBlank() && project.arenaLinkHash != blockHash) {
+            viewModel.ensureArenaLink()
+        }
+    }
+
     val warnings = buildList {
         if (project.voLink.isBlank()) add("Link VO belum ada. Upload VO dulu di tahap Voice-over.")
         if (project.masterPrompt.isBlank()) add("Master prompt arena masih kosong.")
-        if (block.isNotBlank() && block.wordCount() in 1..599) {
-            add("Prompt terlihat pendek (${block.wordCount()} kata). Biasanya 1800-2600 kata.")
+        if (fullBlock.isNotBlank() && fullBlock.wordCount() in 1..599) {
+            add("Prompt terlihat pendek (${fullBlock.wordCount()} kata). Biasanya 1800-2600 kata.")
         }
-        if (block.isNotBlank() && !Regex("9\\s*:\\s*16").containsMatchIn(block)) {
+        if (fullBlock.isNotBlank() && !Regex("9\\s*:\\s*16").containsMatchIn(fullBlock)) {
             add("Prompt belum menyebut rasio 9:16.")
         }
-        if (block.isNotBlank() && !block.contains("1080")) add("Prompt belum menyebut resolusi 1080.")
-        if (block.isNotBlank() && !Regex("\\b60\\b").containsMatchIn(block)) add("Prompt belum menyebut 60 FPS.")
-        if (block.isNotBlank() && !Regex("subtitle|subjudul|caption", RegexOption.IGNORE_CASE).containsMatchIn(block)) {
+        if (fullBlock.isNotBlank() && !fullBlock.contains("1080")) add("Prompt belum menyebut resolusi 1080.")
+        if (fullBlock.isNotBlank() && !Regex("\\b60\\b").containsMatchIn(fullBlock)) add("Prompt belum menyebut 60 FPS.")
+        if (fullBlock.isNotBlank() && !Regex("subtitle|subjudul|caption", RegexOption.IGNORE_CASE).containsMatchIn(fullBlock)) {
             add("Prompt belum memuat larangan subtitle.")
         }
-        if (block.isNotBlank() && !Regex("progress|loading|timeline", RegexOption.IGNORE_CASE).containsMatchIn(block)) {
+        if (fullBlock.isNotBlank() && !Regex("progress|loading|timeline", RegexOption.IGNORE_CASE).containsMatchIn(fullBlock)) {
             add("Prompt belum memuat larangan progress bar.")
         }
     }
 
     SectionCard {
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                FieldLabel("Blok untuk arena.ai")
+                FieldLabel("Link untuk arena.ai")
                 Text(
-                    "Tempel utuh ke Video Arena",
+                    "Satu link berisi link VO + master prompt",
                     style = MaterialTheme.typography.bodySmall,
                     color = StudioColors.Muted
                 )
@@ -593,7 +606,7 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
                 Text(
-                    "${block.wordCount()} kata",
+                    if (linkFresh) "1 link" else "${fullBlock.wordCount()} kata",
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -602,32 +615,80 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
             }
         }
         Spacer(Modifier.height(10.dp))
-        SelectionBlock(block)
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LimeButton(
-                text = "Salin blok",
-                onClick = { copy(block) },
-                modifier = Modifier.weight(1f),
-                enabled = block.isNotBlank()
-            )
-            PrimaryButton(
-                text = "Buka Arena + Salin",
-                onClick = {
-                    clipboard.setText(AnnotatedString(block))
-                    viewModel.notify("Blok disalin. Paste di Chrome, lalu Send.")
-                    openArenaInChrome(context, viewModel.settings.arenaUrl)
-                },
-                modifier = Modifier.weight(1f),
-                enabled = block.isNotBlank()
-            )
+        when {
+            project.voLink.isBlank() || project.masterPrompt.isBlank() -> {
+                Text(
+                    "Link arena dibuat otomatis setelah link VO dan master prompt tersedia.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioColors.Muted
+                )
+            }
+            linkBusy -> {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Membuat link arena... blok VO + master prompt di-upload ke GetShared.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioColors.Muted
+                )
+            }
+            linkFresh -> {
+                SelectionBlock(project.arenaLink, height = 96.dp)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LimeButton(
+                        text = "Salin link",
+                        onClick = { copy(project.arenaLink) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    PrimaryButton(
+                        text = "Buka Arena + Salin",
+                        onClick = {
+                            clipboard.setText(AnnotatedString(project.arenaLink))
+                            viewModel.notify("Link arena disalin. Paste di Chrome, lalu Send.")
+                            openArenaInChrome(context, viewModel.settings.arenaUrl)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Tempel link ini di arena.ai. Link VO dan master prompt lengkap ada di dalam file link.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioColors.Muted
+                )
+                if (linkError != null) {
+                    Spacer(Modifier.height(8.dp))
+                    WarningBox(listOf(linkError))
+                }
+                Spacer(Modifier.height(2.dp))
+                TextButton(onClick = { viewModel.ensureArenaLink(force = true) }) {
+                    Text("Buat ulang link")
+                }
+                TextButton(onClick = { copy(fullBlock) }) {
+                    Text("Cadangan: salin teks lengkap")
+                }
+            }
+            linkError != null -> {
+                WarningBox(listOf(linkError))
+                Spacer(Modifier.height(8.dp))
+                SecondaryButton(
+                    text = "Coba buat link lagi",
+                    onClick = { viewModel.ensureArenaLink(force = true) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            else -> {
+                Text(
+                    "Menyiapkan link arena...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioColors.Muted
+                )
+            }
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Chrome Custom Tab memakai login Chrome-mu. Blok sudah disalin; paste di composer lalu Send. Auto-send tidak didukung arena.",
-            style = MaterialTheme.typography.bodySmall,
-            color = StudioColors.Muted
-        )
     }
 
     Spacer(Modifier.height(12.dp))

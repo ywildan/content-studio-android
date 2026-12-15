@@ -22,6 +22,7 @@ import io.infomenarik.studio.net.InstaboxException
 import io.infomenarik.studio.net.MachineInfo
 import io.infomenarik.studio.net.OperationInfo
 import io.infomenarik.studio.net.TtsClient
+import io.infomenarik.studio.util.buildArenaBlock
 import io.infomenarik.studio.util.formatBytes
 import io.infomenarik.studio.util.sanitizeFileName
 import io.infomenarik.studio.util.sha256
@@ -89,6 +90,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     var keepaliveNotice by mutableStateOf<String?>(null)
         private set
 
+    var arenaLinkBusy by mutableStateOf(false)
+        private set
+
+    var arenaLinkError by mutableStateOf<String?>(null)
+        private set
+
+    private var arenaLinkJob: Job? = null
+
     private val healthClient = Http.client.newBuilder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
@@ -110,11 +119,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openProject(id: String) {
+        cancelArenaLink()
         current = projects.firstOrNull { it.id == id }
         showSettings = false
     }
 
     fun newProject(title: String) {
+        cancelArenaLink()
         val project = Project(title = title.trim().ifBlank { "Tanpa judul" })
         projectStore.save(project)
         projects = projectStore.list()
@@ -124,8 +135,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeProject() {
         saveNow()
+        cancelArenaLink()
         projects = projectStore.list()
         current = null
+    }
+
+    private fun cancelArenaLink() {
+        arenaLinkJob?.cancel()
+        arenaLinkJob = null
+        arenaLinkBusy = false
+        arenaLinkError = null
     }
 
     fun openSettings() {
@@ -271,6 +290,53 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         pendingKeepalive = true
         keepaliveNotice = "Menyiapkan mesin dan skrip anti-idle..."
         launchVmPrepare(null)
+    }
+
+    fun ensureArenaLink(force: Boolean = false) {
+        val project = current ?: return
+        if (project.voLink.isBlank() || project.masterPrompt.isBlank()) return
+        val fullBlock = buildArenaBlock(project.voLink, project.masterPrompt)
+        val hash = fullBlock.sha256()
+        if (!force && project.arenaLink.isNotBlank() && project.arenaLinkHash == hash) return
+        if (arenaLinkBusy) return
+        arenaLinkBusy = true
+        arenaLinkError = null
+        val projectId = project.id
+        val projectTitle = project.title
+        arenaLinkJob = viewModelScope.launch {
+            try {
+                val file = File(app.cacheDir, "arena-$projectId.txt")
+                withContext(Dispatchers.IO) { file.writeText(fullBlock + "\r\n") }
+                val result = try {
+                    getSharedClient.upload(
+                        file = file,
+                        displayName = slugify(projectTitle) + "-arena-prompt.txt",
+                        email = settings.email,
+                        mime = "text/plain"
+                    )
+                } finally {
+                    file.delete()
+                }
+                if (current?.id == projectId) {
+                    update { it.copy(arenaLink = result.link, arenaLinkHash = hash) }
+                    saveNow()
+                    notify(
+                        if (result.verified) "Link arena dibuat."
+                        else "Link arena dibuat, tapi verifikasi unduhan gagal."
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (current?.id == projectId) {
+                    arenaLinkError = error.message ?: "Gagal membuat link arena."
+                }
+            } finally {
+                if (current?.id == projectId) {
+                    arenaLinkBusy = false
+                }
+            }
+        }
     }
 
     private fun launchVmPrepare(advanceToStage: Int?) {
@@ -636,6 +702,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val project = current ?: return
+        cancelArenaLink()
         projectStore.delete(project)
         projects = projectStore.list()
         current = null

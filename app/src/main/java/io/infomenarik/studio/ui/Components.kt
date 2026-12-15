@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.infomenarik.studio.data.GEMINI_VOICES
@@ -510,7 +511,7 @@ fun VoiceDropdown(
 }
 
 @Composable
-fun SelectionBlock(text: String, modifier: Modifier = Modifier) {
+fun SelectionBlock(text: String, modifier: Modifier = Modifier, height: Dp = 310.dp) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -519,7 +520,7 @@ fun SelectionBlock(text: String, modifier: Modifier = Modifier) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(310.dp)
+                .height(height)
                 .verticalScroll(rememberScrollState())
                 .padding(14.dp)
         ) {

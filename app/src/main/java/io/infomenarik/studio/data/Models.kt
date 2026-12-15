@@ -23,6 +23,8 @@ data class Project(
     val audioVoice: String = "",
     val audioTextHash: String = "",
     val transcriptTextHash: String = "",
+    val arenaLink: String = "",
+    val arenaLinkHash: String = "",
     val stage: Int = 1
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
@@ -45,6 +47,8 @@ data class Project(
         put("audioVoice", audioVoice)
         put("audioTextHash", audioTextHash)
         put("transcriptTextHash", transcriptTextHash)
+        put("arenaLink", arenaLink)
+        put("arenaLinkHash", arenaLinkHash)
         put("stage", stage)
     }
 
@@ -69,6 +73,8 @@ data class Project(
             audioVoice = json.optString("audioVoice"),
             audioTextHash = json.optString("audioTextHash"),
             transcriptTextHash = json.optString("transcriptTextHash"),
+            arenaLink = json.optString("arenaLink"),
+            arenaLinkHash = json.optString("arenaLinkHash"),
             stage = json.optInt("stage", 1)
         )
     }
