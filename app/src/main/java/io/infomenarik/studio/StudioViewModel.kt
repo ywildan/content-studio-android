@@ -363,10 +363,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val client = InstaboxClient(apiKey)
                 vmState = VmState(VmPhase.CHECKING, "Mengecek status mesin VM...")
+                var startedFresh = false
                 val machine = client.getMachine(machineId)
                 when (machine.state) {
                     "running" -> vmState = VmState(VmPhase.CHECKING, "Mesin VM sudah aktif. Mengecek 9Router...")
                     "stopped" -> {
+                        startedFresh = true
                         vmState = VmState(VmPhase.STARTING, "Menyalakan mesin VM...")
                         val op = client.startMachine(machineId)
                         followOperation(client, op) { detail -> vmState = VmState(VmPhase.STARTING, detail) }
@@ -385,6 +387,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     else -> vmState = VmState(VmPhase.STARTING, "Menunggu mesin VM (${machine.state})...")
                 }
                 waitMachineRunning(client, machineId) { detail -> vmState = VmState(VmPhase.STARTING, detail) }
+                if (!startedFresh) {
+                    val base = Http.normalizeBase(routerBase)
+                    if (base.isBlank()) throw IllegalStateException("URL 9Router belum diisi. Buka Pengaturan.")
+                    vmState = VmState(VmPhase.WAITING_ROUTER, "Mengecek tunnel 9Router...")
+                    if (!quickRouterHealthy(base, 12_000)) {
+                        vmState = VmState(VmPhase.STARTING, "Tunnel 9Router basi; me-restart 9Router...")
+                        runCatching {
+                            client.execCommand(
+                                machineId,
+                                "sudo systemctl restart --no-block 9router 9router-keepalive",
+                                30
+                            )
+                        }
+                    }
+                }
                 vmState = VmState(VmPhase.WAITING_ROUTER, "Mesin VM aktif. Menunggu 9Router siap...")
                 waitRouterHealth(routerBase) { detail -> vmState = VmState(VmPhase.WAITING_ROUTER, detail) }
                 vmState = VmState(VmPhase.READY, "Mesin VM aktif dan 9Router siap.")
@@ -507,6 +524,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 response.isSuccessful && body.contains("\"ok\":true")
             }
         }.getOrDefault(false)
+    }
+
+    private suspend fun quickRouterHealthy(base: String, timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            if (routerHealthy(base)) return true
+            if (System.currentTimeMillis() >= deadline) return false
+            delay(2000)
+        }
     }
 
     private fun friendlyOperationError(op: OperationInfo): String? {
