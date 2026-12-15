@@ -11,10 +11,10 @@ android {
 
     defaultConfig {
         applicationId = "io.infomenarik.studio"
-        minSdk = 26
+        minSdk = 23
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.5.0"
+        versionCode = 7
+        versionName = "1.5.1"
     }
 
     signingConfigs {
@@ -25,6 +25,8 @@ android {
                 keyAlias = System.getenv("RELEASE_KEY_ALIAS")
                 keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
                 storeType = "PKCS12"
+                enableV1Signing = true
+                enableV2Signing = true
             }
         }
     }
