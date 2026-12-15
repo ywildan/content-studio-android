@@ -232,7 +232,7 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "Dipakai di tahap Naskah untuk menyalakan mesin VM 9Router. Disimpan lokal di HP; jangan dibagikan.",
+                "Dipakai di tahap Naskah untuk menyalakan mesin VM 9Router dan menjalankan skrip anti-idle. Disimpan lokal di HP; jangan dibagikan.",
                 style = MaterialTheme.typography.bodySmall,
                 color = StudioColors.Muted
             )

@@ -133,6 +133,7 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val vmState = viewModel.vmState
+    val keepaliveNotice = viewModel.keepaliveNotice
     var title by rememberSaveable(project.id) { mutableStateOf(project.title) }
     var narration by rememberSaveable(project.id) { mutableStateOf(project.narration) }
     var masterPrompt by rememberSaveable(project.id) { mutableStateOf(project.masterPrompt) }
@@ -156,8 +157,10 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
 
     VmStatusCard(
         state = vmState,
+        keepaliveNotice = keepaliveNotice,
         onRetry = { viewModel.retryVm() },
-        onOpenSettings = { viewModel.openSettings() }
+        onOpenSettings = { viewModel.openSettings() },
+        onRunKeepalive = { viewModel.runKeepalive() }
     )
     Spacer(Modifier.height(12.dp))
 
@@ -290,8 +293,10 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
 @Composable
 private fun VmStatusCard(
     state: VmState,
+    keepaliveNotice: String?,
     onRetry: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onRunKeepalive: () -> Unit
 ) {
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -345,6 +350,20 @@ private fun VmStatusCard(
                 SecondaryButton("Coba lagi", onRetry, Modifier.weight(1f))
                 SecondaryButton("Buka Pengaturan", onOpenSettings, Modifier.weight(1f))
             }
+        }
+        Spacer(Modifier.height(10.dp))
+        SecondaryButton(
+            text = "Jalankan skrip anti-idle",
+            onClick = onRunKeepalive,
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (!keepaliveNotice.isNullOrBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                keepaliveNotice,
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
         }
     }
 }

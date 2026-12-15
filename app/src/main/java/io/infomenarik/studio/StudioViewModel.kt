@@ -86,6 +86,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     var vmState by mutableStateOf(VmState())
         private set
 
+    var keepaliveNotice by mutableStateOf<String?>(null)
+        private set
+
     private val healthClient = Http.client.newBuilder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
@@ -94,6 +97,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private var vmJob: Job? = null
     private var pendingStage: Int? = null
+    private var pendingKeepalive = false
 
     private var saveJob: Job? = null
 
@@ -194,6 +198,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             vmJob?.cancel()
             vmJob = null
             pendingStage = null
+            pendingKeepalive = false
+            keepaliveNotice = null
             vmState = VmState()
         }
     }
@@ -256,15 +262,30 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         launchVmPrepare(pendingStage)
     }
 
+    fun runKeepalive() {
+        if (vmJob?.isActive == true) {
+            pendingKeepalive = true
+            keepaliveNotice = "Skrip anti-idle akan dijalankan setelah mesin siap..."
+            return
+        }
+        pendingKeepalive = true
+        keepaliveNotice = "Menyiapkan mesin dan skrip anti-idle..."
+        launchVmPrepare(null)
+    }
+
     private fun launchVmPrepare(advanceToStage: Int?) {
         val cfg = settings
         if (cfg.instaboxApiKey.isBlank()) {
             pendingStage = null
+            pendingKeepalive = false
+            keepaliveNotice = null
             vmState = VmState(VmPhase.ERROR, "API key Instabox belum diisi. Buka Pengaturan untuk mengisinya.")
             return
         }
         if (cfg.instaboxMachineId.isBlank()) {
             pendingStage = null
+            pendingKeepalive = false
+            keepaliveNotice = null
             vmState = VmState(VmPhase.ERROR, "Machine ID Instabox belum diisi. Buka Pengaturan.")
             return
         }
@@ -301,6 +322,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 vmState = VmState(VmPhase.WAITING_ROUTER, "Mesin VM aktif. Menunggu 9Router siap...")
                 waitRouterHealth(routerBase) { detail -> vmState = VmState(VmPhase.WAITING_ROUTER, detail) }
                 vmState = VmState(VmPhase.READY, "Mesin VM aktif dan 9Router siap.")
+                val requestedKeepalive = pendingKeepalive
+                pendingKeepalive = false
+                keepaliveNotice = "Menjalankan skrip anti-idle..."
+                val result = runCatching {
+                    client.execCommand(machineId, "sudo systemctl restart 9router-keepalive", 45)
+                }
+                val exec = result.getOrNull()
+                if (exec == null) {
+                    keepaliveNotice = "Gagal menjalankan skrip anti-idle: " +
+                        friendlyVmError(result.exceptionOrNull() ?: Exception("tidak diketahui"))
+                } else if (exec.exitCode != 0) {
+                    val detail = exec.stderr.ifBlank { exec.stdout }.trim().take(160)
+                    keepaliveNotice = "Gagal menjalankan skrip anti-idle (exit ${exec.exitCode})" +
+                        if (detail.isNotBlank()) ": $detail" else ""
+                } else {
+                    keepaliveNotice = "Skrip anti-idle aktif (lease 30 menit)."
+                    if (requestedKeepalive) notify("Skrip anti-idle dijalankan.")
+                }
+                pendingKeepalive = false
                 val target = pendingStage
                 pendingStage = null
                 if (target != null && current?.stage == 1) {
@@ -310,6 +350,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 throw error
             } catch (error: Exception) {
                 pendingStage = null
+                pendingKeepalive = false
+                keepaliveNotice = null
                 vmState = VmState(VmPhase.ERROR, friendlyVmError(error))
             }
         }

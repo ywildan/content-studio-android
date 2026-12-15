@@ -28,6 +28,12 @@ data class OperationInfo(
     val done: Boolean get() = state == "succeeded" || state == "failed"
 }
 
+data class ExecResult(
+    val exitCode: Int,
+    val stdout: String,
+    val stderr: String
+)
+
 class InstaboxException(message: String) : Exception(message)
 
 private class OperationConflictException(val operationId: String) : Exception()
@@ -62,6 +68,28 @@ class InstaboxClient(private val apiKey: String) {
             .build()
         execute(request) { body -> parseOperation(body) }
     }
+
+    suspend fun execCommand(machineId: String, command: String, timeoutSeconds: Int = 30): ExecResult =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject()
+                .put("cmd", command)
+                .put("timeoutSeconds", timeoutSeconds)
+                .put("noHistory", true)
+                .toString()
+            val request = Request.Builder()
+                .url("$base/v1/machines/${machineId.trim()}/exec")
+                .header("X-API-Key", apiKey.trim())
+                .post(payload.toRequestBody(jsonType))
+                .build()
+            execute(request) { body ->
+                val obj = JSONObject(body)
+                ExecResult(
+                    exitCode = obj.optInt("exitCode", -1),
+                    stdout = obj.optString("stdout"),
+                    stderr = obj.optString("stderr")
+                )
+            }
+        }
 
     private suspend fun postAction(id: String, action: String): OperationInfo = withContext(Dispatchers.IO) {
         val request = Request.Builder()
@@ -155,7 +183,7 @@ class InstaboxClient(private val apiKey: String) {
             "missing_key", "malformed_key", "invalid_key", "expired_key", "revoked_key" ->
                 "API key Instabox tidak valid atau kedaluwarsa. Periksa di Pengaturan."
             "missing_scope" ->
-                "API key Instabox tidak punya izin cek/nyalakan mesin (butuh scope machines:read dan machines:write)."
+                "API key Instabox tidak punya izin yang dibutuhkan (butuh scope machines:read, machines:write, dan machines:exec)."
             "not_found" -> "Mesin VM tidak ditemukan. Periksa Machine ID di Pengaturan."
             "operation_conflict" -> "Ada operasi lain yang sedang berjalan di mesin. Coba lagi sebentar."
             "quota_exceeded" -> "Kuota Instabox tercapai. $message$wait"
