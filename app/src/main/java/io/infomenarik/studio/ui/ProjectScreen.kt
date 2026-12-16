@@ -63,6 +63,7 @@ import io.infomenarik.studio.StudioViewModel
 import io.infomenarik.studio.data.Project
 import io.infomenarik.studio.data.VmPhase
 import io.infomenarik.studio.data.VmState
+import io.infomenarik.studio.net.Http
 import io.infomenarik.studio.util.buildArenaBlock
 import io.infomenarik.studio.util.estimatedSeconds
 import io.infomenarik.studio.util.formatBytes
@@ -446,6 +447,7 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
     }
 
     val busy = viewModel.busy != null
+    val autoWorking = viewModel.autoProjectId == project.id
     val audioExists = project.audioFile.isNotBlank() && File(project.audioFile).exists()
     val narrationHash = project.narration.sha256()
     val staleAudio = project.audioTextHash.isNotBlank() && project.audioTextHash != narrationHash
@@ -498,6 +500,25 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
                 color = StudioColors.Muted
             )
         }
+        if (autoWorking) {
+            Spacer(Modifier.height(10.dp))
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = StudioColors.Lime
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                viewModel.autoNotice ?: "Auto sedang memproses project ini...",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Lime
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "VO sedang dibuat otomatis. Tombol Buat VO dinonaktifkan sampai auto selesai.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+        }
         if (keyBlank || viewModel.ttsError != null) {
             Spacer(Modifier.height(8.dp))
             SecondaryButton(
@@ -517,6 +538,7 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
                 viewModel.update { it.copy(ttsModel = value) }
             },
             modifier = Modifier.fillMaxWidth().scrollOnFocus(),
+            enabled = !busy && !autoWorking,
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
@@ -532,7 +554,7 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
         Spacer(Modifier.height(12.dp))
         FieldLabel("Voice")
         Spacer(Modifier.height(6.dp))
-        VoiceDropdown(value = voice, enabled = !busy) { value ->
+        VoiceDropdown(value = voice, enabled = !busy && !autoWorking) { value ->
             voice = value
             viewModel.update { it.copy(voice = value) }
         }
@@ -540,20 +562,21 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
         Spacer(Modifier.height(14.dp))
         PrimaryButton(
             text = when {
+                autoWorking -> "Auto sedang membuat VO..."
                 busy -> "Menyintesis..."
                 audioExists -> "Buat ulang VO"
                 else -> "Buat VO"
             },
             onClick = { viewModel.synthesize() },
             modifier = Modifier.fillMaxWidth(),
-            enabled = !busy
+            enabled = !busy && !autoWorking
         )
         Spacer(Modifier.height(8.dp))
         SecondaryButton(
-            text = "Upload VO + transkrip",
+            text = if (autoWorking) "Auto sedang memproses..." else "Upload VO + transkrip",
             onClick = { viewModel.uploadVoAndTranscript() },
             modifier = Modifier.fillMaxWidth(),
-            enabled = !busy && audioExists
+            enabled = !busy && !autoWorking && audioExists
         )
 
         if (project.narration.isBlank()) {
@@ -622,6 +645,11 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
     val linkFresh = project.arenaLink.isNotBlank() && project.arenaLinkHash == blockHash
     val linkBusy = viewModel.arenaLinkBusy
     val linkError = viewModel.arenaLinkError
+    val arenaSendText = if (project.arenaLink.isNotBlank()) {
+        "${project.arenaLink} eksekusi perintah yang ada di link tersebut"
+    } else {
+        ""
+    }
 
     fun copy(text: String) {
         clipboard.setText(AnnotatedString(text))
@@ -629,7 +657,14 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
     }
 
     LaunchedEffect(project.id, project.voLink, project.masterPrompt, project.arenaLinkHash) {
-        if (project.voLink.isNotBlank() && project.masterPrompt.isNotBlank() && project.arenaLinkHash != blockHash) {
+        val pdBase = Http.normalizeBase(viewModel.settings.promptDropBase)
+        val pdKey = viewModel.settings.promptDropSyncKey.trim()
+        val usePromptDrop = pdBase.isNotBlank() && pdKey.isNotBlank()
+        val linkNeedsPromptDrop = usePromptDrop && project.arenaLink.isNotBlank() &&
+            !project.arenaLink.startsWith(pdBase)
+        if (project.voLink.isNotBlank() && project.masterPrompt.isNotBlank() &&
+            (project.arenaLinkHash != blockHash || linkNeedsPromptDrop)
+        ) {
             viewModel.ensureArenaLink()
         }
     }
@@ -693,25 +728,25 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Membuat link arena... blok VO + master prompt di-upload ke GetShared.",
+                    "Membuat link arena... blok VO + master prompt di-upload.",
                     style = MaterialTheme.typography.bodySmall,
                     color = StudioColors.Muted
                 )
             }
             linkFresh -> {
-                SelectionBlock(project.arenaLink, height = 96.dp)
+                SelectionBlock(arenaSendText, height = 110.dp)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LimeButton(
-                        text = "Salin link",
-                        onClick = { copy(project.arenaLink) },
+                        text = "Salin pesan",
+                        onClick = { copy(arenaSendText) },
                         modifier = Modifier.weight(1f)
                     )
                     PrimaryButton(
                         text = "Buka Arena + Salin",
                         onClick = {
-                            clipboard.setText(AnnotatedString(project.arenaLink))
-                            viewModel.notify("Link arena disalin. Paste di Chrome, lalu Send.")
+                            clipboard.setText(AnnotatedString(arenaSendText))
+                            viewModel.notify("Link + instruksi disalin. Paste di Chrome, lalu Send.")
                             openArenaInChrome(context, viewModel.settings.arenaUrl)
                         },
                         modifier = Modifier.weight(1f)
@@ -719,10 +754,13 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Tempel link ini di arena.ai. Link VO dan master prompt lengkap ada di dalam file link.",
+                    "Tempel pesan ini di arena.ai. Link VO dan master prompt lengkap ada di dalam link.",
                     style = MaterialTheme.typography.bodySmall,
                     color = StudioColors.Muted
                 )
+                TextButton(onClick = { copy(project.arenaLink) }) {
+                    Text("Salin link saja")
+                }
                 if (linkError != null) {
                     Spacer(Modifier.height(8.dp))
                     WarningBox(listOf(linkError))

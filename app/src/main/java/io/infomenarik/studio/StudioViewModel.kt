@@ -102,6 +102,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     var autoNotice by mutableStateOf<String?>(null)
         private set
 
+    var autoProjectId by mutableStateOf<String?>(null)
+        private set
+
     private var arenaLinkJob: Job? = null
     private var autoSyncJob: Job? = null
     private var autoCheckJob: Job? = null
@@ -470,7 +473,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             narration = narator,
             masterPrompt = master,
             ttsModel = settings.ttsModel,
-            voice = settings.voice
+            voice = settings.voice,
+            stage = 2
         )
         projectStore.save(project)
         projects = projectStore.list()
@@ -478,6 +482,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun processAutoProject(projectId: String) {
+        autoProjectId = projectId
+        try {
+            processAutoProjectInner(projectId)
+        } finally {
+            if (autoProjectId == projectId) autoProjectId = null
+        }
+    }
+
+    private suspend fun processAutoProjectInner(projectId: String) {
         val project = projectStore.list().firstOrNull { it.id == projectId } ?: return
         val cfg = settings
         val text = project.narration.trim()
@@ -498,6 +511,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         autoNotice = "Auto: membuat VO \"${project.title}\"..."
+        if (current?.id == projectId) ttsError = null
         val model = project.ttsModel.ifBlank { cfg.ttsModel }
         val voice = project.voice.ifBlank { cfg.voice }
         val bytes = try {
@@ -512,7 +526,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            autoNotice = "Auto: VO gagal untuk \"${project.title}\": ${error.message ?: "TTS gagal"}"
+            val message = error.message ?: "TTS gagal"
+            if (current?.id == projectId) ttsError = message
+            autoNotice = "Auto: VO gagal untuk \"${project.title}\": $message"
             notify("Auto: VO gagal untuk \"${project.title}\". Buka project untuk coba lagi.")
             return
         }
@@ -696,7 +712,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (project.voLink.isBlank() || project.masterPrompt.isBlank()) return
         val fullBlock = buildArenaBlock(project.voLink, project.masterPrompt)
         val hash = fullBlock.sha256()
-        if (!force && project.arenaLink.isNotBlank() && project.arenaLinkHash == hash) return
+        val pdBase = Http.normalizeBase(settings.promptDropBase)
+        val pdKey = settings.promptDropSyncKey.trim()
+        val usePromptDrop = pdBase.isNotBlank() && pdKey.isNotBlank()
+        if (!force && project.arenaLink.isNotBlank() && project.arenaLinkHash == hash &&
+            (!usePromptDrop || project.arenaLink.startsWith(pdBase))
+        ) return
         if (arenaLinkBusy) return
         arenaLinkBusy = true
         arenaLinkError = null
@@ -706,22 +727,40 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val file = File(app.cacheDir, "arena-$projectId.txt")
                 withContext(Dispatchers.IO) { file.writeText(fullBlock + "\r\n") }
-                val result = try {
-                    getSharedClient.upload(
-                        file = file,
-                        displayName = slugify(projectTitle) + "-arena-prompt.txt",
-                        email = settings.email,
-                        mime = "text/plain"
-                    )
+                var link = ""
+                var verified = true
+                try {
+                    if (usePromptDrop) {
+                        val uploaded = promptDropClient.uploadFile(
+                            baseUrl = pdBase,
+                            syncKey = pdKey,
+                            file = file,
+                            displayName = slugify(projectTitle) + "-arena-prompt.txt",
+                            mime = "text/plain"
+                        )
+                        link = uploaded.link
+                    } else {
+                        val result = getSharedClient.upload(
+                            file = file,
+                            displayName = slugify(projectTitle) + "-arena-prompt.txt",
+                            email = settings.email,
+                            mime = "text/plain"
+                        )
+                        link = result.link
+                        verified = result.verified
+                    }
                 } finally {
-                    file.delete()
+                    withContext(Dispatchers.IO) { file.delete() }
                 }
                 if (current?.id == projectId) {
-                    update { it.copy(arenaLink = result.link, arenaLinkHash = hash) }
+                    update { it.copy(arenaLink = link, arenaLinkHash = hash) }
                     saveNow()
                     notify(
-                        if (result.verified) "Link arena dibuat."
-                        else "Link arena dibuat, tapi verifikasi unduhan gagal."
+                        when {
+                            usePromptDrop -> "Link arena dibuat via PromptDrop."
+                            verified -> "Link arena dibuat."
+                            else -> "Link arena dibuat, tapi verifikasi unduhan gagal."
+                        }
                     )
                 }
             } catch (error: CancellationException) {
@@ -980,6 +1019,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun synthesize() {
         if (busy != null) return
         val project = current ?: return
+        if (autoProjectId == project.id) {
+            notify("Auto sedang membuat VO untuk project ini. Tunggu sampai selesai.")
+            return
+        }
         val text = project.narration.trim()
         if (text.isEmpty()) {
             notify("Narasi masih kosong.")
@@ -1034,6 +1077,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun uploadVoAndTranscript() {
         if (busy != null) return
         val project = current ?: return
+        if (autoProjectId == project.id) {
+            notify("Auto sedang memproses project ini. Tunggu sampai selesai.")
+            return
+        }
         val audio = File(project.audioFile)
         if (project.audioFile.isBlank() || !audio.exists()) {
             notify("Buat VO dulu sebelum upload.")
