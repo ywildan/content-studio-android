@@ -65,6 +65,7 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
     var promptDropSyncKey by remember { mutableStateOf(initial.promptDropSyncKey) }
     var autoPromptDrop by remember { mutableStateOf(initial.autoPromptDrop) }
     var showPromptDropKey by remember { mutableStateOf(false) }
+    var uiMode by remember { mutableStateOf(initial.uiMode) }
 
     fun draft() = AppSettings(
         routerBase = routerBase,
@@ -80,7 +81,8 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
         instaboxMachineId = instaboxMachineId.ifBlank { "m_agrgme5izyurkkq4csjvxb3sye" },
         promptDropBase = promptDropBase.ifBlank { "https://prompt.neuraly.web.id" },
         promptDropSyncKey = promptDropSyncKey.trim(),
-        autoPromptDrop = autoPromptDrop
+        autoPromptDrop = autoPromptDrop,
+        uiMode = uiMode
     )
 
     val latestDraft = rememberUpdatedState(draft())
@@ -308,6 +310,31 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
         Spacer(Modifier.height(12.dp))
 
         SectionCard {
+            FieldLabel("Mode Tampilan")
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                if (uiMode == "V1") {
+                    PrimaryButton("V1 · Lengkap", { uiMode = "V1" }, Modifier.weight(1f))
+                } else {
+                    SecondaryButton("V1 · Lengkap", { uiMode = "V1" }, Modifier.weight(1f))
+                }
+                if (uiMode == "V2") {
+                    PrimaryButton("V2 · Simpel", { uiMode = "V2" }, Modifier.weight(1f))
+                } else {
+                    SecondaryButton("V2 · Simpel", { uiMode = "V2" }, Modifier.weight(1f))
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "V1 = tampilan lengkap 4 tahap seperti sekarang. V2 = tampilan simpel; saat entri baru dari neuraly masuk, muncul popup progres sampai link arena siap dengan tombol Salin link + Buka arena.ai.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        SectionCard {
             FieldLabel("PromptDrop Auto (neuraly)")
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -426,7 +453,8 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
                         instaboxMachineId = instaboxMachineId.ifBlank { "m_agrgme5izyurkkq4csjvxb3sye" },
                         promptDropBase = promptDropBase.ifBlank { "https://prompt.neuraly.web.id" },
                         promptDropSyncKey = promptDropSyncKey.trim(),
-                        autoPromptDrop = autoPromptDrop
+                        autoPromptDrop = autoPromptDrop,
+                        uiMode = uiMode
                     )
                 )
             },

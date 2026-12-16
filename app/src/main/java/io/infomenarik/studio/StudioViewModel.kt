@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.infomenarik.studio.data.AppSettings
+import io.infomenarik.studio.data.AutoFlowState
 import io.infomenarik.studio.data.Project
 import io.infomenarik.studio.data.ProjectStore
 import io.infomenarik.studio.data.SettingsStore
@@ -103,6 +104,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         private set
 
     var autoProjectId by mutableStateOf<String?>(null)
+        private set
+
+    var autoFlow by mutableStateOf<AutoFlowState?>(null)
         private set
 
     private var arenaLinkJob: Job? = null
@@ -235,6 +239,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             autoNotice = null
         } else if (promptDropChanged || !previous.autoPromptDrop) {
             checkPromptDrop()
+        }
+        if (previous.uiMode != normalized.uiMode) {
+            autoFlow = null
         }
         if (previous.instaboxApiKey != normalized.instaboxApiKey ||
             previous.instaboxMachineId != normalized.instaboxMachineId ||
@@ -393,6 +400,35 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         autoSyncJob = null
     }
 
+    fun dismissAutoFlow() {
+        if (autoFlow?.running == true) return
+        autoFlow = null
+    }
+
+    private fun updateAutoFlowStep(projectId: String, step: Int, label: String) {
+        val flow = autoFlow ?: return
+        if (flow.projectId != projectId) return
+        autoFlow = flow.copy(step = step, label = label)
+    }
+
+    private fun finishAutoFlow(projectId: String, error: String? = null, arenaLink: String = "") {
+        val flow = autoFlow ?: return
+        if (flow.projectId != projectId) return
+        val sendText = if (arenaLink.isNotBlank()) {
+            "$arenaLink eksekusi perintah yang ada di link tersebut"
+        } else {
+            ""
+        }
+        autoFlow = flow.copy(
+            step = flow.step,
+            label = if (error == null) "Selesai" else flow.label,
+            running = false,
+            error = error,
+            arenaLink = arenaLink,
+            arenaSendText = sendText
+        )
+    }
+
     private fun checkPromptDrop() {
         val cfg = settings
         if (!cfg.autoPromptDrop) return
@@ -448,6 +484,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     ids.add(entry.id)
                     settingsStore.saveProcessedPromptIds(trimProcessed(ids))
                     val project = createAutoProject(entry, master, narator)
+                    autoFlow = AutoFlowState(
+                        projectId = project.id,
+                        title = project.title,
+                        step = 1,
+                        label = "Menyiapkan VM & 9Router",
+                        running = true
+                    )
                     autoNotice = "Auto: memproses \"${project.title}\"..."
                     processAutoProject(project.id)
                 }
@@ -495,21 +538,28 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val cfg = settings
         val text = project.narration.trim()
         if (text.isBlank()) {
+            val message = "Narasi kosong."
+            finishAutoFlow(projectId, error = message)
             autoNotice = "Auto: narasi kosong untuk \"${project.title}\"."
             return
         }
         if (cfg.apiKey.isBlank()) {
+            val message = "API key 9Router belum diisi. Buka Pengaturan."
+            finishAutoFlow(projectId, error = message)
             autoNotice = "Auto: API key 9Router belum diisi. Project \"${project.title}\" sudah dibuat."
             notify("Auto: project \"${project.title}\" dibuat, tapi API key 9Router belum diisi.")
             return
         }
         autoNotice = "Auto: menyiapkan VM/9Router untuk \"${project.title}\"..."
         if (!ensureVmReadyForAuto()) {
+            val message = "VM/9Router belum siap. Cek Pengaturan/Instabox lalu coba lagi."
+            finishAutoFlow(projectId, error = message)
             autoNotice = "Auto: VM/9Router belum siap untuk \"${project.title}\". Buka project untuk coba lagi."
             notify("Auto: \"${project.title}\" dibuat, tapi VM/9Router belum siap.")
             return
         }
 
+        updateAutoFlowStep(projectId, 2, "Membuat VO (Gemini TTS)")
         autoNotice = "Auto: membuat VO \"${project.title}\"..."
         if (current?.id == projectId) ttsError = null
         val model = project.ttsModel.ifBlank { cfg.ttsModel }
@@ -528,6 +578,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         } catch (error: Exception) {
             val message = error.message ?: "TTS gagal"
             if (current?.id == projectId) ttsError = message
+            finishAutoFlow(projectId, error = "VO gagal: $message")
             autoNotice = "Auto: VO gagal untuk \"${project.title}\": $message"
             notify("Auto: VO gagal untuk \"${project.title}\". Buka project untuk coba lagi.")
             return
@@ -548,6 +599,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         projectStore.save(updated)
         syncProjectCollections(updated)
 
+        updateAutoFlowStep(projectId, 3, "Upload VO + transkrip ke PromptDrop")
         autoNotice = "Auto: upload VO + transkrip \"${updated.title}\"..."
         val latest = settings
         val base = Http.normalizeBase(latest.promptDropBase)
@@ -585,13 +637,40 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             )
             projectStore.save(updated)
             syncProjectCollections(updated)
-            autoNotice = "Auto selesai: \"${updated.title}\" (VO + transkrip via PromptDrop siap)."
-            notify("Auto: \"${updated.title}\" siap dengan VO + transkrip.")
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            autoNotice = "Auto: VO \"${updated.title}\" jadi, tapi upload PromptDrop gagal: ${error.message ?: "upload gagal"}"
+            val message = "VO jadi, tapi upload PromptDrop gagal: ${error.message ?: "upload gagal"}"
+            finishAutoFlow(projectId, error = message)
+            autoNotice = "Auto: $message"
             notify("Auto: VO \"${updated.title}\" jadi, tapi upload ke PromptDrop gagal.")
+            return
+        }
+
+        updateAutoFlowStep(projectId, 4, "Membuat link arena")
+        autoNotice = "Auto: membuat link arena \"${updated.title}\"..."
+        try {
+            val fullBlock = buildArenaBlock(updated.voLink, updated.masterPrompt)
+            val arenaHash = fullBlock.sha256()
+            val arenaLink = uploadArenaBlock(updated)
+            updated = updated.copy(
+                arenaLink = arenaLink,
+                arenaLinkHash = arenaHash,
+                stage = 3,
+                updatedAt = System.currentTimeMillis()
+            )
+            projectStore.save(updated)
+            syncProjectCollections(updated)
+            finishAutoFlow(projectId, arenaLink = arenaLink)
+            autoNotice = "Auto selesai: \"${updated.title}\" (VO + transkrip + link arena siap)."
+            notify("Auto: \"${updated.title}\" siap (VO + transkrip + link arena).")
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            val message = "VO siap, tapi link arena gagal: ${error.message ?: "upload gagal"}"
+            finishAutoFlow(projectId, error = message)
+            autoNotice = "Auto: $message"
+            notify("Auto: VO \"${updated.title}\" siap, tapi link arena gagal.")
         }
     }
 
@@ -647,6 +726,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         pendingKeepalive = true
         keepaliveNotice = "Menyiapkan mesin dan skrip anti-idle..."
         launchVmPrepare(null)
+    }
+
+    fun powerOnVm() {
+        if (vmState.phase == VmPhase.STOPPING) {
+            notify("Mesin sedang dimatikan. Tunggu sebentar.")
+            return
+        }
+        if (vmJob?.isActive == true) return
+        pendingStage = null
+        pendingKeepalive = false
+        keepaliveNotice = null
+        launchVmPrepare(null, runKeepaliveAfter = false)
     }
 
     fun stopVm() {
@@ -707,6 +798,34 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private suspend fun uploadArenaBlock(project: Project): String {
+        val fullBlock = buildArenaBlock(project.voLink, project.masterPrompt)
+        val file = File(app.cacheDir, "arena-${project.id}.txt")
+        withContext(Dispatchers.IO) { file.writeText(fullBlock + "\r\n") }
+        val pdBase = Http.normalizeBase(settings.promptDropBase)
+        val pdKey = settings.promptDropSyncKey.trim()
+        return try {
+            if (pdBase.isNotBlank() && pdKey.isNotBlank()) {
+                promptDropClient.uploadFile(
+                    baseUrl = pdBase,
+                    syncKey = pdKey,
+                    file = file,
+                    displayName = slugify(project.title) + "-arena-prompt.txt",
+                    mime = "text/plain"
+                ).link
+            } else {
+                getSharedClient.upload(
+                    file = file,
+                    displayName = slugify(project.title) + "-arena-prompt.txt",
+                    email = settings.email,
+                    mime = "text/plain"
+                ).link
+            }
+        } finally {
+            withContext(Dispatchers.IO) { file.delete() }
+        }
+    }
+
     fun ensureArenaLink(force: Boolean = false) {
         val project = current ?: return
         if (project.voLink.isBlank() || project.masterPrompt.isBlank()) return
@@ -722,46 +841,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         arenaLinkBusy = true
         arenaLinkError = null
         val projectId = project.id
-        val projectTitle = project.title
         arenaLinkJob = viewModelScope.launch {
             try {
-                val file = File(app.cacheDir, "arena-$projectId.txt")
-                withContext(Dispatchers.IO) { file.writeText(fullBlock + "\r\n") }
-                var link = ""
-                var verified = true
-                try {
-                    if (usePromptDrop) {
-                        val uploaded = promptDropClient.uploadFile(
-                            baseUrl = pdBase,
-                            syncKey = pdKey,
-                            file = file,
-                            displayName = slugify(projectTitle) + "-arena-prompt.txt",
-                            mime = "text/plain"
-                        )
-                        link = uploaded.link
-                    } else {
-                        val result = getSharedClient.upload(
-                            file = file,
-                            displayName = slugify(projectTitle) + "-arena-prompt.txt",
-                            email = settings.email,
-                            mime = "text/plain"
-                        )
-                        link = result.link
-                        verified = result.verified
-                    }
-                } finally {
-                    withContext(Dispatchers.IO) { file.delete() }
-                }
+                val link = uploadArenaBlock(project)
                 if (current?.id == projectId) {
-                    update { it.copy(arenaLink = link, arenaLinkHash = hash) }
+                    update {
+                        it.copy(
+                            arenaLink = link,
+                            arenaLinkHash = hash,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    }
                     saveNow()
-                    notify(
-                        when {
-                            usePromptDrop -> "Link arena dibuat via PromptDrop."
-                            verified -> "Link arena dibuat."
-                            else -> "Link arena dibuat, tapi verifikasi unduhan gagal."
-                        }
-                    )
+                    notify("Link arena dibuat.")
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -777,7 +869,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun launchVmPrepare(advanceToStage: Int?) {
+    private fun launchVmPrepare(advanceToStage: Int?, runKeepaliveAfter: Boolean = true) {
         val cfg = settings
         if (cfg.instaboxApiKey.isBlank()) {
             pendingStage = null
@@ -834,7 +926,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         runCatching {
                             client.execCommand(
                                 machineId,
-                                "sudo systemctl restart --no-block 9router 9router-keepalive",
+                                "sudo systemctl restart --no-block 9router",
                                 30
                             )
                         }
@@ -844,22 +936,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 waitRouterHealth(routerBase) { detail -> vmState = VmState(VmPhase.WAITING_ROUTER, detail) }
                 vmState = VmState(VmPhase.READY, "Mesin VM aktif dan 9Router siap.")
                 val requestedKeepalive = pendingKeepalive
+                val shouldRunKeepalive = runKeepaliveAfter || pendingKeepalive
                 pendingKeepalive = false
-                keepaliveNotice = "Menjalankan skrip anti-idle..."
-                val result = runCatching {
-                    client.execCommand(machineId, "sudo systemctl restart 9router-keepalive", 45)
-                }
-                val exec = result.getOrNull()
-                if (exec == null) {
-                    keepaliveNotice = "Gagal menjalankan skrip anti-idle: " +
-                        friendlyVmError(result.exceptionOrNull() ?: Exception("tidak diketahui"))
-                } else if (exec.exitCode != 0) {
-                    val detail = exec.stderr.ifBlank { exec.stdout }.trim().take(160)
-                    keepaliveNotice = "Gagal menjalankan skrip anti-idle (exit ${exec.exitCode})" +
-                        if (detail.isNotBlank()) ": $detail" else ""
-                } else {
-                    keepaliveNotice = "Skrip anti-idle aktif (lease 30 menit)."
-                    if (requestedKeepalive) notify("Skrip anti-idle dijalankan.")
+                if (shouldRunKeepalive) {
+                    keepaliveNotice = "Menjalankan skrip anti-idle (30 menit)..."
+                    val result = runCatching {
+                        client.execCommand(machineId, "sudo systemctl restart 9router-keepalive", 45)
+                    }
+                    val exec = result.getOrNull()
+                    if (exec == null) {
+                        keepaliveNotice = "Gagal menjalankan skrip anti-idle: " +
+                            friendlyVmError(result.exceptionOrNull() ?: Exception("tidak diketahui"))
+                    } else if (exec.exitCode != 0) {
+                        val detail = exec.stderr.ifBlank { exec.stdout }.trim().take(160)
+                        keepaliveNotice = "Gagal menjalankan skrip anti-idle (exit ${exec.exitCode})" +
+                            if (detail.isNotBlank()) ": $detail" else ""
+                    } else {
+                        keepaliveNotice = "Skrip anti-idle aktif (berhenti otomatis setelah 30 menit)."
+                        if (requestedKeepalive) notify("Skrip anti-idle dijalankan (30 menit).")
+                    }
                 }
                 pendingKeepalive = false
                 val target = pendingStage

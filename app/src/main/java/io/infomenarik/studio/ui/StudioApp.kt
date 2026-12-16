@@ -58,7 +58,8 @@ fun StudioApp(viewModel: StudioViewModel) {
         snackbarHostState.showSnackbar(message)
     }
 
-    BackHandler(enabled = viewModel.showSettings || viewModel.current != null) {
+    val inV2 = viewModel.settings.uiMode == "V2"
+    BackHandler(enabled = viewModel.showSettings || (!inV2 && viewModel.current != null)) {
         viewModel.goBack()
     }
 
@@ -92,6 +93,7 @@ fun StudioApp(viewModel: StudioViewModel) {
 
         when {
             viewModel.showSettings -> SettingsScreen(viewModel, contentModifier)
+            viewModel.settings.uiMode == "V2" -> V2HomeScreen(viewModel, contentModifier)
             viewModel.current != null -> ProjectScreen(viewModel, contentModifier)
             else -> ProjectListScreen(viewModel, contentModifier)
         }

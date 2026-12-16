@@ -1,0 +1,440 @@
+package io.infomenarik.studio.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.infomenarik.studio.StudioViewModel
+import io.infomenarik.studio.data.AutoFlowState
+import io.infomenarik.studio.data.VmPhase
+
+@Composable
+fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val settings = viewModel.settings
+    val vmState = viewModel.vmState
+    val keepaliveNotice = viewModel.keepaliveNotice
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.startVmMonitor()
+                Lifecycle.Event.ON_PAUSE -> viewModel.stopVmMonitor()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            viewModel.startVmMonitor()
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.stopVmMonitor()
+        }
+    }
+
+    var showStopDialog by remember { mutableStateOf(false) }
+    val autoReady = settings.autoPromptDrop && settings.promptDropSyncKey.isNotBlank()
+    val transitional = vmState.phase == VmPhase.CHECKING || vmState.phase == VmPhase.STARTING ||
+        vmState.phase == VmPhase.WAITING_ROUTER || vmState.phase == VmPhase.STOPPING
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+    ) {
+        AppHeader(
+            title = "Content Studio",
+            kicker = "Mode V2 · Simpel",
+            actions = {
+                IconButton(onClick = { viewModel.openSettings() }) {
+                    Icon(Icons.Rounded.Settings, contentDescription = "Pengaturan")
+                }
+            }
+        )
+
+        SectionCard {
+            FieldLabel("Status mesin")
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        when (vmState.phase) {
+                            VmPhase.READY -> "Mesin aktif · 9Router siap"
+                            VmPhase.IDLE -> "Mengecek status mesin..."
+                            VmPhase.CHECKING -> "Mengecek mesin..."
+                            VmPhase.STARTING -> "Menyalakan mesin..."
+                            VmPhase.WAITING_ROUTER -> "Menunggu 9Router..."
+                            VmPhase.STOPPING -> "Mematikan mesin..."
+                            VmPhase.STOPPED -> "Mesin mati"
+                            VmPhase.PAUSED -> "Mesin dijeda (pause)"
+                            VmPhase.ERROR -> "Gagal disiapkan"
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = when (vmState.phase) {
+                            VmPhase.READY -> StudioColors.Lime
+                            VmPhase.ERROR, VmPhase.PAUSED -> MaterialTheme.colorScheme.error
+                            VmPhase.STOPPED -> StudioColors.Muted
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                    if (transitional || vmState.phase == VmPhase.PAUSED || vmState.phase == VmPhase.STOPPED || vmState.phase == VmPhase.ERROR) {
+                        if (vmState.detail.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                vmState.detail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StudioColors.Muted
+                            )
+                        }
+                    }
+                }
+                if (transitional) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else if (vmState.phase == VmPhase.READY) {
+                    Surface(shape = RoundedCornerShape(99.dp), color = StudioColors.Lime) {
+                        Text(
+                            "SIAP",
+                            color = StudioColors.Ink,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PrimaryButton(
+                    text = "Hidupkan mesin",
+                    onClick = { viewModel.powerOnVm() },
+                    modifier = Modifier.weight(1f),
+                    enabled = !transitional && vmState.phase != VmPhase.READY
+                )
+                SecondaryButton(
+                    text = "Jalankan anti-idle",
+                    onClick = { viewModel.runKeepalive() },
+                    modifier = Modifier.weight(1f),
+                    enabled = vmState.phase != VmPhase.STOPPING
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Skrip anti-idle mengirim request tiap 60 detik dan berhenti sendiri setelah 30 menit. Setelah itu mesin boleh mati sendiri.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+            if (!keepaliveNotice.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    keepaliveNotice,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioColors.Muted
+                )
+            }
+            if (vmState.phase == VmPhase.READY) {
+                Spacer(Modifier.height(2.dp))
+                TextButton(onClick = { showStopDialog = true }) {
+                    Text("Matikan mesin VM", color = MaterialTheme.colorScheme.error)
+                }
+            }
+            if (vmState.phase == VmPhase.ERROR) {
+                Spacer(Modifier.height(8.dp))
+                SecondaryButton(
+                    text = "Buka Pengaturan",
+                    onClick = { viewModel.openSettings() },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        SectionCard {
+            FieldLabel("Status auto neuraly")
+            Spacer(Modifier.height(6.dp))
+            Text(
+                when {
+                    !settings.autoPromptDrop -> "Auto PromptDrop nonaktif."
+                    settings.promptDropSyncKey.isBlank() -> "Kunci sinkron APK belum diisi."
+                    viewModel.autoFlow?.running == true -> viewModel.autoNotice ?: "Memproses kiriman neuraly..."
+                    else -> viewModel.autoNotice ?: "Menunggu kiriman dari neuraly..."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (autoReady) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
+            )
+            if (!autoReady) {
+                Spacer(Modifier.height(8.dp))
+                WarningBox(listOf("Aktifkan PromptDrop Auto dan isi kunci sinkron APK di Pengaturan supaya kiriman dari neuraly diproses otomatis."))
+                Spacer(Modifier.height(8.dp))
+                SecondaryButton(
+                    text = "Buka Pengaturan",
+                    onClick = { viewModel.openSettings() },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Biarkan aplikasi terbuka di layar ini. Entri baru dari neuraly akan memunculkan popup progres sampai link arena siap.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioColors.Muted
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        val latest = viewModel.projects.firstOrNull { it.arenaLink.isNotBlank() }
+        if (latest != null) {
+            val sendText = "${latest.arenaLink} eksekusi perintah yang ada di link tersebut"
+            SectionCard {
+                FieldLabel("Hasil terakhir")
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    latest.title.ifBlank { "Tanpa judul" },
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(8.dp))
+                SelectionBlock(sendText, height = 110.dp)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LimeButton(
+                        text = "Salin link",
+                        onClick = {
+                            clipboard.setText(AnnotatedString(sendText))
+                            viewModel.notify("Link + instruksi disalin.")
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    PrimaryButton(
+                        text = "Buka arena.ai",
+                        onClick = {
+                            clipboard.setText(AnnotatedString(sendText))
+                            viewModel.notify("Link + instruksi disalin.")
+                            openArenaInChrome(context, settings.arenaUrl)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        } else {
+            InfoBox("Belum ada hasil. Kirim judul dari ChatGPT/neuraly dan tunggu popup progres muncul.")
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+
+    if (showStopDialog) {
+        AlertDialog(
+            onDismissRequest = { showStopDialog = false },
+            title = { Text("Matikan mesin VM?") },
+            text = { Text("Mesin VM akan dihentikan. Kamu bisa menyalakannya lagi dari tombol Hidupkan mesin.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showStopDialog = false
+                        viewModel.stopVm()
+                    }
+                ) {
+                    Text("Matikan", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStopDialog = false }) { Text("Batal") }
+            },
+            containerColor = StudioColors.Panel
+        )
+    }
+
+    val flow = viewModel.autoFlow
+    if (flow != null) {
+        AutoProgressDialog(
+            flow = flow,
+            viewModel = viewModel,
+            arenaUrl = settings.arenaUrl,
+            onDismiss = { viewModel.dismissAutoFlow() }
+        )
+    }
+}
+
+@Composable
+private fun AutoProgressDialog(
+    flow: AutoFlowState,
+    viewModel: StudioViewModel,
+    arenaUrl: String,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val steps = listOf(
+        "Menyiapkan VM & 9Router",
+        "Membuat VO (Gemini TTS)",
+        "Upload VO + transkrip ke PromptDrop",
+        "Membuat link arena"
+    )
+    Dialog(onDismissRequest = { if (!flow.running) onDismiss() }) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = StudioColors.Panel,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
+                FieldLabel("Auto dari neuraly")
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    flow.title.ifBlank { "Project baru" },
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(14.dp))
+                steps.forEachIndexed { index, label ->
+                    val number = index + 1
+                    val done = number < flow.step || (!flow.running && flow.error == null)
+                    val active = flow.running && flow.step == number
+                    val failed = !flow.running && flow.error != null && flow.step == number
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(vertical = 5.dp)
+                    ) {
+                        when {
+                            done -> Text("✓", color = StudioColors.Lime, fontWeight = FontWeight.Black)
+                            active -> CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = StudioColors.Lime
+                            )
+                            failed -> Text("!", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Black)
+                            else -> Text(
+                                number.toString(),
+                                color = StudioColors.Muted,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(Modifier.size(10.dp))
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = when {
+                                done -> StudioColors.Lime
+                                failed -> MaterialTheme.colorScheme.error
+                                active -> MaterialTheme.colorScheme.onSurface
+                                else -> StudioColors.Muted
+                            },
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                when {
+                    flow.running -> {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = StudioColors.Lime
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            flow.label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StudioColors.Muted
+                        )
+                    }
+                    flow.error != null -> {
+                        WarningBox(listOf(flow.error))
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SecondaryButton("Tutup", onDismiss, Modifier.weight(1f))
+                            SecondaryButton(
+                                "Buka Pengaturan",
+                                {
+                                    onDismiss()
+                                    viewModel.openSettings()
+                                },
+                                Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    else -> {
+                        Text(
+                            "Selesai! Link arena siap dikirim.",
+                            color = StudioColors.Lime,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        SelectionBlock(flow.arenaSendText, height = 110.dp)
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LimeButton(
+                                text = "Salin link",
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(flow.arenaSendText))
+                                    viewModel.notify("Link + instruksi disalin.")
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            PrimaryButton(
+                                text = "Buka arena.ai",
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(flow.arenaSendText))
+                                    viewModel.notify("Link + instruksi disalin.")
+                                    openArenaInChrome(context, arenaUrl)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        SecondaryButton(
+                            "Tutup",
+                            onDismiss,
+                            Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

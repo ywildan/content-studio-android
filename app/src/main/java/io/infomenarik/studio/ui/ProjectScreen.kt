@@ -971,7 +971,7 @@ private fun openUrl(context: Context, url: String) {
     }
 }
 
-private fun openArenaInChrome(context: Context, rawUrl: String) {
+internal fun openArenaInChrome(context: Context, rawUrl: String) {
     var value = rawUrl.trim()
     if (value.isEmpty()) value = "https://arena.ai/chat"
     if (!value.startsWith("http://") && !value.startsWith("https://")) {
