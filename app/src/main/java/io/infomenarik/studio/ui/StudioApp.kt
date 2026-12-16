@@ -30,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.infomenarik.studio.StudioViewModel
 import io.infomenarik.studio.data.Project
 
@@ -56,6 +60,25 @@ fun StudioApp(viewModel: StudioViewModel) {
 
     BackHandler(enabled = viewModel.showSettings || viewModel.current != null) {
         viewModel.goBack()
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.startAutoSync()
+                Lifecycle.Event.ON_PAUSE -> viewModel.stopAutoSync()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            viewModel.startAutoSync()
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.stopAutoSync()
+        }
     }
 
     Scaffold(
@@ -111,6 +134,14 @@ private fun ProjectListScreen(viewModel: StudioViewModel, modifier: Modifier) {
             style = MaterialTheme.typography.bodySmall,
             color = StudioColors.Muted
         )
+        if (viewModel.settings.autoPromptDrop) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                viewModel.autoNotice ?: "Auto PromptDrop aktif · menunggu entri baru...",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+        }
         Spacer(Modifier.height(10.dp))
 
         if (viewModel.projects.isEmpty()) {

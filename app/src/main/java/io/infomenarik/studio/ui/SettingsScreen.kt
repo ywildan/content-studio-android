@@ -22,6 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
@@ -59,6 +61,10 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
     var instaboxApiKey by remember { mutableStateOf(initial.instaboxApiKey) }
     var instaboxMachineId by remember { mutableStateOf(initial.instaboxMachineId) }
     var showInstaboxKey by remember { mutableStateOf(false) }
+    var promptDropBase by remember { mutableStateOf(initial.promptDropBase) }
+    var promptDropSyncKey by remember { mutableStateOf(initial.promptDropSyncKey) }
+    var autoPromptDrop by remember { mutableStateOf(initial.autoPromptDrop) }
+    var showPromptDropKey by remember { mutableStateOf(false) }
 
     fun draft() = AppSettings(
         routerBase = routerBase,
@@ -71,7 +77,10 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
         arenaMode = initial.arenaMode,
         arenaModel = initial.arenaModel,
         instaboxApiKey = instaboxApiKey,
-        instaboxMachineId = instaboxMachineId.ifBlank { "m_agrgme5izyurkkq4csjvxb3sye" }
+        instaboxMachineId = instaboxMachineId.ifBlank { "m_agrgme5izyurkkq4csjvxb3sye" },
+        promptDropBase = promptDropBase.ifBlank { "https://prompt.neuraly.web.id" },
+        promptDropSyncKey = promptDropSyncKey.trim(),
+        autoPromptDrop = autoPromptDrop
     )
 
     val latestDraft = rememberUpdatedState(draft())
@@ -299,6 +308,66 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
         Spacer(Modifier.height(12.dp))
 
         SectionCard {
+            FieldLabel("PromptDrop Auto (neuraly)")
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Aktifkan auto project", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Entri baru di PromptDrop (master prompt + narator) otomatis jadi project baru, dibuatkan VO, lalu VO + transkrip diunggah ke PromptDrop.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StudioColors.Muted
+                    )
+                }
+                Spacer(Modifier.size(10.dp))
+                Switch(checked = autoPromptDrop, onCheckedChange = { autoPromptDrop = it })
+            }
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = promptDropBase,
+                onValueChange = { promptDropBase = it.trim() },
+                modifier = Modifier.fillMaxWidth().scrollOnFocus(),
+                singleLine = true,
+                label = { Text("URL PromptDrop") },
+                placeholder = { Text("https://prompt.neuraly.web.id") }
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = promptDropSyncKey,
+                onValueChange = { promptDropSyncKey = it.trim() },
+                modifier = Modifier.fillMaxWidth().scrollOnFocus(),
+                singleLine = true,
+                label = { Text("Kunci sinkron APK") },
+                placeholder = { Text("Salin dari halaman kontrol PromptDrop") },
+                visualTransformation = if (showPromptDropKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showPromptDropKey = !showPromptDropKey }) {
+                        Icon(
+                            if (showPromptDropKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (showPromptDropKey) "Sembunyikan" else "Tampilkan"
+                        )
+                    }
+                }
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Buka https://prompt.neuraly.web.id/ dengan kunci admin, salin \"Kunci sinkron APK\". Auto aktif hanya saat aplikasi terbuka. Entri lama saat Auto pertama diaktifkan tidak diproses; entri yang dibuat setelahnya yang diproses.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+            if (autoPromptDrop && promptDropSyncKey.isBlank()) {
+                Spacer(Modifier.height(8.dp))
+                WarningBox(listOf("Kunci sinkron APK belum diisi. Auto belum bisa mengambil entri PromptDrop."))
+            }
+            viewModel.autoNotice?.let { notice ->
+                Spacer(Modifier.height(8.dp))
+                Text(notice, style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        SectionCard {
             FieldLabel("GetShared")
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
@@ -311,7 +380,7 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "Dipakai saat upload VO, transkrip, dan video final ke GetShared.",
+                "Dipakai saat upload video final ke GetShared. Upload VO + transkrip memakai PromptDrop bila kunci sinkron APK diisi; kalau kosong, fallback ke GetShared.",
                 style = MaterialTheme.typography.bodySmall,
                 color = StudioColors.Muted
             )
@@ -354,7 +423,10 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
                         arenaMode = initial.arenaMode,
                         arenaModel = initial.arenaModel,
                         instaboxApiKey = instaboxApiKey,
-                        instaboxMachineId = instaboxMachineId.ifBlank { "m_agrgme5izyurkkq4csjvxb3sye" }
+                        instaboxMachineId = instaboxMachineId.ifBlank { "m_agrgme5izyurkkq4csjvxb3sye" },
+                        promptDropBase = promptDropBase.ifBlank { "https://prompt.neuraly.web.id" },
+                        promptDropSyncKey = promptDropSyncKey.trim(),
+                        autoPromptDrop = autoPromptDrop
                     )
                 )
             },

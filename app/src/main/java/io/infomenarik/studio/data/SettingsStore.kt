@@ -16,7 +16,10 @@ data class AppSettings(
     val arenaMode: String = "Direct",
     val arenaModel: String = "claude-sonnet-5-5-high",
     val instaboxApiKey: String = "",
-    val instaboxMachineId: String = "m_agrgme5izyurkkq4csjvxb3sye"
+    val instaboxMachineId: String = "m_agrgme5izyurkkq4csjvxb3sye",
+    val promptDropBase: String = "https://prompt.neuraly.web.id",
+    val promptDropSyncKey: String = "",
+    val autoPromptDrop: Boolean = false
 )
 
 class SettingsStore(context: Context) {
@@ -42,7 +45,10 @@ class SettingsStore(context: Context) {
             arenaMode = prefs.getString("arenaMode", null) ?: AppSettings().arenaMode,
             arenaModel = prefs.getString("arenaModel", null) ?: AppSettings().arenaModel,
             instaboxApiKey = prefs.getString("instaboxApiKey", "").orEmpty(),
-            instaboxMachineId = prefs.getString("instaboxMachineId", null) ?: AppSettings().instaboxMachineId
+            instaboxMachineId = prefs.getString("instaboxMachineId", null) ?: AppSettings().instaboxMachineId,
+            promptDropBase = prefs.getString("promptDropBase", null) ?: AppSettings().promptDropBase,
+            promptDropSyncKey = prefs.getString("promptDropSyncKey", "").orEmpty(),
+            autoPromptDrop = prefs.getBoolean("autoPromptDrop", false)
         )
     }
 
@@ -59,6 +65,30 @@ class SettingsStore(context: Context) {
             .putString("arenaModel", settings.arenaModel)
             .putString("instaboxApiKey", settings.instaboxApiKey)
             .putString("instaboxMachineId", settings.instaboxMachineId)
+            .putString("promptDropBase", settings.promptDropBase)
+            .putString("promptDropSyncKey", settings.promptDropSyncKey)
+            .putBoolean("autoPromptDrop", settings.autoPromptDrop)
+            .apply()
+    }
+
+    fun processedPromptIds(): Set<String> =
+        prefs.getStringSet("promptDropProcessed", emptySet())?.toSet() ?: emptySet()
+
+    fun saveProcessedPromptIds(ids: Set<String>) {
+        prefs.edit().putStringSet("promptDropProcessed", ids.toSet()).apply()
+    }
+
+    fun isPromptDropBaselineDone(): Boolean =
+        prefs.getBoolean("promptDropBaselineDone", false)
+
+    fun setPromptDropBaselineDone(done: Boolean) {
+        prefs.edit().putBoolean("promptDropBaselineDone", done).apply()
+    }
+
+    fun resetPromptDropState() {
+        prefs.edit()
+            .remove("promptDropProcessed")
+            .putBoolean("promptDropBaselineDone", false)
             .apply()
     }
 }

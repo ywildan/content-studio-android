@@ -21,6 +21,8 @@ import io.infomenarik.studio.net.InstaboxClient
 import io.infomenarik.studio.net.InstaboxException
 import io.infomenarik.studio.net.MachineInfo
 import io.infomenarik.studio.net.OperationInfo
+import io.infomenarik.studio.net.PromptDropClient
+import io.infomenarik.studio.net.PromptDropEntry
 import io.infomenarik.studio.net.TtsClient
 import io.infomenarik.studio.util.buildArenaBlock
 import io.infomenarik.studio.util.formatBytes
@@ -47,6 +49,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val projectStore = ProjectStore(application)
     private val ttsClient = TtsClient()
     private val getSharedClient = GetSharedClient()
+    private val promptDropClient = PromptDropClient()
 
     var settings by mutableStateOf(settingsStore.load())
         private set
@@ -96,7 +99,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     var arenaLinkError by mutableStateOf<String?>(null)
         private set
 
+    var autoNotice by mutableStateOf<String?>(null)
+        private set
+
     private var arenaLinkJob: Job? = null
+    private var autoSyncJob: Job? = null
+    private var autoCheckJob: Job? = null
 
     private val healthClient = Http.client.newBuilder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -214,6 +222,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val normalized = newSettings.copy(routerBase = Http.normalizeBase(newSettings.routerBase))
         settingsStore.save(normalized)
         settings = normalized
+        val promptDropChanged = previous.promptDropBase != normalized.promptDropBase ||
+            previous.promptDropSyncKey != normalized.promptDropSyncKey
+        if (promptDropChanged) {
+            settingsStore.resetPromptDropState()
+            autoNotice = null
+        }
+        if (!normalized.autoPromptDrop) {
+            autoNotice = null
+        } else if (promptDropChanged || !previous.autoPromptDrop) {
+            checkPromptDrop()
+        }
         if (previous.instaboxApiKey != normalized.instaboxApiKey ||
             previous.instaboxMachineId != normalized.instaboxMachineId ||
             previous.routerBase != normalized.routerBase
@@ -354,6 +373,231 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+    }
+
+    fun startAutoSync() {
+        if (autoSyncJob?.isActive == true) return
+        autoSyncJob = viewModelScope.launch {
+            while (true) {
+                checkPromptDrop()
+                delay(10_000)
+            }
+        }
+    }
+
+    fun stopAutoSync() {
+        autoSyncJob?.cancel()
+        autoSyncJob = null
+    }
+
+    private fun checkPromptDrop() {
+        val cfg = settings
+        if (!cfg.autoPromptDrop) return
+        val base = Http.normalizeBase(cfg.promptDropBase)
+        val syncKey = cfg.promptDropSyncKey.trim()
+        if (base.isBlank() || syncKey.isBlank()) {
+            autoNotice = "Auto butuh URL PromptDrop dan kunci sinkron APK."
+            return
+        }
+        if (autoCheckJob?.isActive == true) return
+        autoCheckJob = viewModelScope.launch {
+            try {
+                val entries = promptDropClient.inbox(base, syncKey)
+                if (!settingsStore.isPromptDropBaselineDone()) {
+                    val ids = settingsStore.processedPromptIds().toMutableSet()
+                    entries.forEach { ids.add(it.id) }
+                    settingsStore.saveProcessedPromptIds(trimProcessed(ids))
+                    settingsStore.setPromptDropBaselineDone(true)
+                    autoNotice = "Auto aktif · menunggu entri baru PromptDrop."
+                    return@launch
+                }
+                val processed = settingsStore.processedPromptIds()
+                val ready = entries
+                    .filter { it.hasMaster && it.hasNarator && it.id !in processed }
+                    .sortedBy { it.createdAt.ifBlank { it.updatedAt } }
+                if (ready.isEmpty()) {
+                    if (autoNotice == null || autoNotice!!.startsWith("Auto aktif")) {
+                        autoNotice = "Auto aktif · menunggu entri baru PromptDrop."
+                    }
+                    return@launch
+                }
+                for (entry in ready) {
+                    val latest = settings
+                    if (!latest.autoPromptDrop ||
+                        Http.normalizeBase(latest.promptDropBase) != base ||
+                        latest.promptDropSyncKey.trim() != syncKey
+                    ) {
+                        break
+                    }
+                    if (entry.id in settingsStore.processedPromptIds()) continue
+                    val content = try {
+                        promptDropClient.fetchContent(base, entry.id)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        autoNotice = "Auto: gagal mengambil entri ${entry.id}: ${error.message ?: "jaringan"}"
+                        continue
+                    }
+                    val master = content.master.trim()
+                    val narator = content.narator.trim()
+                    if (master.isBlank() || narator.isBlank()) continue
+                    val ids = settingsStore.processedPromptIds().toMutableSet()
+                    ids.add(entry.id)
+                    settingsStore.saveProcessedPromptIds(trimProcessed(ids))
+                    val project = createAutoProject(entry, master, narator)
+                    autoNotice = "Auto: memproses \"${project.title}\"..."
+                    processAutoProject(project.id)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                autoNotice = "Auto: gagal cek PromptDrop (${error.message ?: "jaringan"})."
+            }
+        }
+    }
+
+    private fun trimProcessed(ids: Set<String>): Set<String> =
+        if (ids.size <= 400) ids else ids.toList().takeLast(400).toSet()
+
+    private fun createAutoProject(entry: PromptDropEntry, master: String, narator: String): Project {
+        val fallbackTitle = narator.lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.isNotBlank() }
+            ?.take(60)
+            ?: "Project ${entry.id}"
+        val project = Project(
+            title = entry.title.trim().ifBlank { fallbackTitle },
+            narration = narator,
+            masterPrompt = master,
+            ttsModel = settings.ttsModel,
+            voice = settings.voice
+        )
+        projectStore.save(project)
+        projects = projectStore.list()
+        return project
+    }
+
+    private suspend fun processAutoProject(projectId: String) {
+        val project = projectStore.list().firstOrNull { it.id == projectId } ?: return
+        val cfg = settings
+        val text = project.narration.trim()
+        if (text.isBlank()) {
+            autoNotice = "Auto: narasi kosong untuk \"${project.title}\"."
+            return
+        }
+        if (cfg.apiKey.isBlank()) {
+            autoNotice = "Auto: API key 9Router belum diisi. Project \"${project.title}\" sudah dibuat."
+            notify("Auto: project \"${project.title}\" dibuat, tapi API key 9Router belum diisi.")
+            return
+        }
+        autoNotice = "Auto: menyiapkan VM/9Router untuk \"${project.title}\"..."
+        if (!ensureVmReadyForAuto()) {
+            autoNotice = "Auto: VM/9Router belum siap untuk \"${project.title}\". Buka project untuk coba lagi."
+            notify("Auto: \"${project.title}\" dibuat, tapi VM/9Router belum siap.")
+            return
+        }
+
+        autoNotice = "Auto: membuat VO \"${project.title}\"..."
+        val model = project.ttsModel.ifBlank { cfg.ttsModel }
+        val voice = project.voice.ifBlank { cfg.voice }
+        val bytes = try {
+            ttsClient.synthesize(
+                baseUrl = cfg.routerBase,
+                apiKey = cfg.apiKey,
+                modelBase = model,
+                voice = voice,
+                text = text,
+                language = cfg.language
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            autoNotice = "Auto: VO gagal untuk \"${project.title}\": ${error.message ?: "TTS gagal"}"
+            notify("Auto: VO gagal untuk \"${project.title}\". Buka project untuk coba lagi.")
+            return
+        }
+
+        val audioFile = projectStore.audioFile(projectId)
+        withContext(Dispatchers.IO) { audioFile.writeBytes(bytes) }
+        var updated = project.copy(
+            audioFile = audioFile.absolutePath,
+            audioBytes = bytes.size.toLong(),
+            audioAt = System.currentTimeMillis(),
+            audioModel = model,
+            audioVoice = voice,
+            audioTextHash = text.sha256(),
+            stage = 2,
+            updatedAt = System.currentTimeMillis()
+        )
+        projectStore.save(updated)
+        syncProjectCollections(updated)
+
+        autoNotice = "Auto: upload VO + transkrip \"${updated.title}\"..."
+        val latest = settings
+        val base = Http.normalizeBase(latest.promptDropBase)
+        val syncKey = latest.promptDropSyncKey.trim()
+        try {
+            if (base.isBlank() || syncKey.isBlank()) {
+                throw IllegalStateException("Kunci sinkron PromptDrop belum diisi.")
+            }
+            val audioUpload = promptDropClient.uploadFile(
+                baseUrl = base,
+                syncKey = syncKey,
+                file = audioFile,
+                displayName = slugify(updated.title) + ".wav",
+                mime = "audio/wav"
+            )
+            val transcript = File(app.cacheDir, slugify(updated.title) + "-transcript.txt")
+            val transcriptUpload = try {
+                withContext(Dispatchers.IO) { transcript.writeText(text + "\r\n") }
+                promptDropClient.uploadFile(
+                    baseUrl = base,
+                    syncKey = syncKey,
+                    file = transcript,
+                    displayName = transcript.name,
+                    mime = "text/plain"
+                )
+            } finally {
+                withContext(Dispatchers.IO) { transcript.delete() }
+            }
+            updated = updated.copy(
+                voLink = audioUpload.link,
+                transcriptLink = transcriptUpload.link,
+                transcriptTextHash = text.sha256(),
+                stage = 2,
+                updatedAt = System.currentTimeMillis()
+            )
+            projectStore.save(updated)
+            syncProjectCollections(updated)
+            autoNotice = "Auto selesai: \"${updated.title}\" (VO + transkrip via PromptDrop siap)."
+            notify("Auto: \"${updated.title}\" siap dengan VO + transkrip.")
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            autoNotice = "Auto: VO \"${updated.title}\" jadi, tapi upload PromptDrop gagal: ${error.message ?: "upload gagal"}"
+            notify("Auto: VO \"${updated.title}\" jadi, tapi upload ke PromptDrop gagal.")
+        }
+    }
+
+    private fun syncProjectCollections(updated: Project) {
+        projects = projectStore.list()
+        if (current?.id == updated.id) current = updated
+    }
+
+    private suspend fun ensureVmReadyForAuto(): Boolean {
+        val cfg = settings
+        val base = Http.normalizeBase(cfg.routerBase)
+        if (base.isBlank()) return false
+        if (routerHealthy(base)) return true
+        if (cfg.instaboxApiKey.isBlank() || cfg.instaboxMachineId.isBlank()) return false
+        if (vmJob?.isActive != true) launchVmPrepare(null)
+        val deadline = System.currentTimeMillis() + 9 * 60_000
+        while (System.currentTimeMillis() < deadline) {
+            if (routerHealthy(base) && vmState.phase == VmPhase.READY) return true
+            if (vmJob?.isActive != true) return routerHealthy(base)
+            delay(1500)
+        }
+        return routerHealthy(base)
     }
 
     fun nextFromScript() {
@@ -800,44 +1044,83 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        busy = "Mengunggah VO ke GetShared..."
+        val pdBase = Http.normalizeBase(settings.promptDropBase)
+        val pdKey = settings.promptDropSyncKey.trim()
+        val usePromptDrop = pdBase.isNotBlank() && pdKey.isNotBlank()
+        busy = if (usePromptDrop) "Mengunggah VO ke PromptDrop..." else "Mengunggah VO ke GetShared..."
         viewModelScope.launch {
             try {
-                val audioResult = getSharedClient.upload(
-                    file = audio,
-                    displayName = slugify(project.title) + ".wav",
-                    email = settings.email,
-                    mime = "audio/wav"
-                )
-                update { it.copy(voLink = audioResult.link) }
-                saveNow()
+                var verified = true
+                if (usePromptDrop) {
+                    val audioResult = promptDropClient.uploadFile(
+                        baseUrl = pdBase,
+                        syncKey = pdKey,
+                        file = audio,
+                        displayName = slugify(project.title) + ".wav",
+                        mime = "audio/wav"
+                    )
+                    update { it.copy(voLink = audioResult.link) }
+                    saveNow()
 
-                busy = "Mengunggah transkrip..."
-                val transcript = File(app.cacheDir, slugify(project.title) + "-transcript.txt")
-                transcript.writeText(project.narration + "\r\n")
-                val transcriptResult = try {
-                    getSharedClient.upload(
-                        file = transcript,
-                        displayName = transcript.name,
+                    busy = "Mengunggah transkrip..."
+                    val transcript = File(app.cacheDir, slugify(project.title) + "-transcript.txt")
+                    val transcriptResult = try {
+                        withContext(Dispatchers.IO) { transcript.writeText(project.narration + "\r\n") }
+                        promptDropClient.uploadFile(
+                            baseUrl = pdBase,
+                            syncKey = pdKey,
+                            file = transcript,
+                            displayName = transcript.name,
+                            mime = "text/plain"
+                        )
+                    } finally {
+                        withContext(Dispatchers.IO) { transcript.delete() }
+                    }
+                    update {
+                        it.copy(
+                            transcriptLink = transcriptResult.link,
+                            transcriptTextHash = project.narration.sha256()
+                        )
+                    }
+                    saveNow()
+                } else {
+                    val audioResult = getSharedClient.upload(
+                        file = audio,
+                        displayName = slugify(project.title) + ".wav",
                         email = settings.email,
-                        mime = "text/plain"
+                        mime = "audio/wav"
                     )
-                } finally {
-                    transcript.delete()
+                    update { it.copy(voLink = audioResult.link) }
+                    saveNow()
+
+                    busy = "Mengunggah transkrip..."
+                    val transcript = File(app.cacheDir, slugify(project.title) + "-transcript.txt")
+                    withContext(Dispatchers.IO) { transcript.writeText(project.narration + "\r\n") }
+                    val transcriptResult = try {
+                        getSharedClient.upload(
+                            file = transcript,
+                            displayName = transcript.name,
+                            email = settings.email,
+                            mime = "text/plain"
+                        )
+                    } finally {
+                        withContext(Dispatchers.IO) { transcript.delete() }
+                    }
+                    update {
+                        it.copy(
+                            transcriptLink = transcriptResult.link,
+                            transcriptTextHash = project.narration.sha256()
+                        )
+                    }
+                    saveNow()
+                    verified = audioResult.verified && transcriptResult.verified
                 }
-                update {
-                    it.copy(
-                        transcriptLink = transcriptResult.link,
-                        transcriptTextHash = project.narration.sha256()
-                    )
-                }
-                saveNow()
 
                 notify(
-                    if (audioResult.verified && transcriptResult.verified) {
-                        "VO + transkrip terupload."
-                    } else {
-                        "Terupload, tapi verifikasi unduhan gagal."
+                    when {
+                        usePromptDrop -> "VO + transkrip terupload ke PromptDrop."
+                        verified -> "VO + transkrip terupload."
+                        else -> "Terupload, tapi verifikasi unduhan gagal."
                     }
                 )
             } catch (error: Exception) {
