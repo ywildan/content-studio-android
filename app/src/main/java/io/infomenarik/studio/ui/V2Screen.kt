@@ -314,7 +314,13 @@ private fun AutoProgressDialog(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val sendText = buildLinkMessage(flow.arenaLink, linkSuffix)
-    val steps = listOf(
+    val commands = listOf(
+        "vm up --wait-router",
+        "tts synth --out vo.wav",
+        "promptdrop upload vo + transkrip",
+        "promptdrop make-arena-link"
+    )
+    val outputs = listOf(
         "Menyiapkan VM & 9Router",
         "Membuat VO (Gemini TTS)",
         "Upload VO + transkrip ke PromptDrop",
@@ -335,37 +341,54 @@ private fun AutoProgressDialog(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(14.dp))
-                steps.forEachIndexed { index, label ->
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "neuraly@content-studio:~$ ./auto-run --from neuraly",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioColors.Lime,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(6.dp))
+                commands.forEachIndexed { index, command ->
                     val number = index + 1
                     val done = number < flow.step || (!flow.running && flow.error == null)
                     val active = flow.running && flow.step == number
                     val failed = !flow.running && flow.error != null && flow.step == number
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(vertical = 5.dp)
-                    ) {
-                        when {
-                            done -> Text("[✓]", color = StudioColors.Lime, fontWeight = FontWeight.Bold)
-                            active -> Text("[>]", color = StudioColors.Lime, fontWeight = FontWeight.Bold)
-                            failed -> Text("[!]", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                            else -> Text("[ ]", color = StudioColors.Muted, fontWeight = FontWeight.Bold)
+                    val tag = when {
+                        done -> "ok "
+                        active -> "run"
+                        failed -> "err"
+                        else -> "   "
+                    }
+                    Text(
+                        "[$tag] $ $command",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = when {
+                            active -> StudioColors.Lime
+                            failed -> MaterialTheme.colorScheme.error
+                            done -> StudioColors.SoftWhite
+                            else -> StudioColors.Muted
+                        },
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                    )
+                    if (done || active || failed) {
+                        val arrow = when {
+                            done -> "ok"
+                            active -> "..."
+                            else -> "gagal"
                         }
-                        Spacer(Modifier.size(10.dp))
                         Text(
-                            label,
-                            style = MaterialTheme.typography.bodyMedium,
+                            "       -> ${outputs[index]} [$arrow]",
+                            style = MaterialTheme.typography.bodySmall,
                             color = when {
-                                done -> StudioColors.Lime
                                 failed -> MaterialTheme.colorScheme.error
-                                active -> MaterialTheme.colorScheme.onSurface
+                                active -> StudioColors.Lime
                                 else -> StudioColors.Muted
-                            },
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                            }
                         )
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 when {
                     flow.running -> {
                         LinearProgressIndicator(
@@ -374,9 +397,9 @@ private fun AutoProgressDialog(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            flow.label,
+                            "> ${flow.label}_",
                             style = MaterialTheme.typography.bodySmall,
-                            color = StudioColors.Muted
+                            color = StudioColors.Lime
                         )
                     }
                     flow.error != null -> {
@@ -396,7 +419,7 @@ private fun AutoProgressDialog(
                     }
                     else -> {
                         Text(
-                            "Selesai! Link arena siap dikirim.",
+                            "> selesai: link arena siap dikirim.",
                             color = StudioColors.Lime,
                             fontWeight = FontWeight.Bold
                         )
@@ -424,10 +447,28 @@ private fun AutoProgressDialog(
                         }
                         Spacer(Modifier.height(8.dp))
                         flow.telegramStatus?.let { status ->
+                            val sending = status.startsWith("Mengirim")
+                            val failed = status.startsWith("Gagal")
+                            val tag = when {
+                                sending -> "run"
+                                failed -> "err"
+                                else -> "ok "
+                            }
+                            val color = when {
+                                failed -> MaterialTheme.colorScheme.error
+                                sending -> StudioColors.Lime
+                                else -> StudioColors.SoftWhite
+                            }
                             Text(
-                                status,
+                                "[$tag] $ telegram send --link",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (status.startsWith("Gagal")) MaterialTheme.colorScheme.error else StudioColors.Muted
+                                color = color,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "       -> $status",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (failed) MaterialTheme.colorScheme.error else StudioColors.Muted
                             )
                             Spacer(Modifier.height(6.dp))
                         }
