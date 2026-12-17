@@ -66,6 +66,9 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
     var autoPromptDrop by remember { mutableStateOf(initial.autoPromptDrop) }
     var showPromptDropKey by remember { mutableStateOf(false) }
     var uiMode by remember { mutableStateOf(initial.uiMode) }
+    var telegramBotToken by remember { mutableStateOf(initial.telegramBotToken) }
+    var telegramChatId by remember { mutableStateOf(initial.telegramChatId) }
+    var showTelegramToken by remember { mutableStateOf(false) }
 
     fun draft() = AppSettings(
         routerBase = routerBase,
@@ -82,7 +85,9 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
         promptDropBase = promptDropBase.ifBlank { "https://prompt.neuraly.web.id" },
         promptDropSyncKey = promptDropSyncKey.trim(),
         autoPromptDrop = autoPromptDrop,
-        uiMode = uiMode
+        uiMode = uiMode,
+        telegramBotToken = telegramBotToken.trim(),
+        telegramChatId = telegramChatId.trim()
     )
 
     val latestDraft = rememberUpdatedState(draft())
@@ -395,6 +400,64 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
         Spacer(Modifier.height(12.dp))
 
         SectionCard {
+            FieldLabel("Auto Kirim Telegram")
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = telegramBotToken,
+                onValueChange = { telegramBotToken = it.trim() },
+                modifier = Modifier.fillMaxWidth().scrollOnFocus(),
+                singleLine = true,
+                label = { Text("Bot Token Telegram") },
+                placeholder = { Text("123456:ABC...") },
+                visualTransformation = if (showTelegramToken) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showTelegramToken = !showTelegramToken }) {
+                        Icon(
+                            if (showTelegramToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (showTelegramToken) "Sembunyikan" else "Tampilkan"
+                        )
+                    }
+                }
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = telegramChatId,
+                onValueChange = { telegramChatId = it.trim() },
+                modifier = Modifier.fillMaxWidth().scrollOnFocus(),
+                singleLine = true,
+                label = { Text("Chat ID / @channel") },
+                placeholder = { Text("-1001234567890 atau @channel") }
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Saat auto selesai dan link arena + teks instruksi sudah siap, pesan otomatis dikirim ke chat Telegram ini. Kosongkan Bot Token untuk menonaktifkan.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+            Spacer(Modifier.height(8.dp))
+            SecondaryButton(
+                text = "Tes kirim Telegram",
+                onClick = { viewModel.testTelegram(telegramBotToken, telegramChatId) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = telegramBotToken.isNotBlank() && telegramChatId.isNotBlank() && !viewModel.testingTelegram
+            )
+            if (viewModel.testingTelegram) {
+                Spacer(Modifier.height(10.dp))
+                Row {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.size(8.dp))
+                    Text("Mengirim tes Telegram...", style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
+                }
+            }
+            viewModel.telegramTestResult?.let { result ->
+                Spacer(Modifier.height(8.dp))
+                Text(result, style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        SectionCard {
             FieldLabel("GetShared")
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
@@ -454,7 +517,9 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
                         promptDropBase = promptDropBase.ifBlank { "https://prompt.neuraly.web.id" },
                         promptDropSyncKey = promptDropSyncKey.trim(),
                         autoPromptDrop = autoPromptDrop,
-                        uiMode = uiMode
+                        uiMode = uiMode,
+                        telegramBotToken = telegramBotToken.trim(),
+                        telegramChatId = telegramChatId.trim()
                     )
                 )
             },

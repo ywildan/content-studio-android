@@ -20,7 +20,9 @@ data class AppSettings(
     val promptDropBase: String = "https://prompt.neuraly.web.id",
     val promptDropSyncKey: String = "",
     val autoPromptDrop: Boolean = false,
-    val uiMode: String = "V1"
+    val uiMode: String = "V1",
+    val telegramBotToken: String = "",
+    val telegramChatId: String = ""
 )
 
 class SettingsStore(context: Context) {
@@ -50,7 +52,9 @@ class SettingsStore(context: Context) {
             promptDropBase = prefs.getString("promptDropBase", null) ?: AppSettings().promptDropBase,
             promptDropSyncKey = prefs.getString("promptDropSyncKey", "").orEmpty(),
             autoPromptDrop = prefs.getBoolean("autoPromptDrop", false),
-            uiMode = prefs.getString("uiMode", "V1")?.takeIf { it == "V2" } ?: "V1"
+            uiMode = prefs.getString("uiMode", "V1")?.takeIf { it == "V2" } ?: "V1",
+            telegramBotToken = prefs.getString("telegramBotToken", "").orEmpty(),
+            telegramChatId = prefs.getString("telegramChatId", "").orEmpty()
         )
     }
 
@@ -71,6 +75,8 @@ class SettingsStore(context: Context) {
             .putString("promptDropSyncKey", settings.promptDropSyncKey)
             .putBoolean("autoPromptDrop", settings.autoPromptDrop)
             .putString("uiMode", settings.uiMode)
+            .putString("telegramBotToken", settings.telegramBotToken)
+            .putString("telegramChatId", settings.telegramChatId)
             .apply()
     }
 

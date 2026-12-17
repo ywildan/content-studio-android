@@ -427,6 +427,14 @@ private fun AutoProgressDialog(
                             )
                         }
                         Spacer(Modifier.height(8.dp))
+                        flow.telegramStatus?.let { status ->
+                            Text(
+                                status,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (status.startsWith("Gagal")) MaterialTheme.colorScheme.error else StudioColors.Muted
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        }
                         SecondaryButton(
                             "Tutup",
                             onDismiss,

@@ -24,6 +24,7 @@ import io.infomenarik.studio.net.MachineInfo
 import io.infomenarik.studio.net.OperationInfo
 import io.infomenarik.studio.net.PromptDropClient
 import io.infomenarik.studio.net.PromptDropEntry
+import io.infomenarik.studio.net.TelegramClient
 import io.infomenarik.studio.net.TtsClient
 import io.infomenarik.studio.util.buildArenaBlock
 import io.infomenarik.studio.util.formatBytes
@@ -51,6 +52,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val ttsClient = TtsClient()
     private val getSharedClient = GetSharedClient()
     private val promptDropClient = PromptDropClient()
+    private val telegramClient = TelegramClient()
 
     var settings by mutableStateOf(settingsStore.load())
         private set
@@ -86,6 +88,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         private set
 
     var testingTts by mutableStateOf(false)
+        private set
+
+    var testingTelegram by mutableStateOf(false)
+        private set
+
+    var telegramTestResult by mutableStateOf<String?>(null)
         private set
 
     var vmState by mutableStateOf(VmState())
@@ -273,6 +281,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun testTelegram(botToken: String, chatId: String) {
+        if (testingTelegram) return
+        testingTelegram = true
+        telegramTestResult = null
+        viewModelScope.launch {
+            try {
+                telegramClient.sendMessage(botToken, chatId, "Tes dari Content Studio.")
+                telegramTestResult = "Telegram OK. Bot token dan Chat ID valid."
+            } catch (error: Exception) {
+                telegramTestResult = error.message ?: "Tes Telegram gagal."
+            } finally {
+                testingTelegram = false
+            }
+        }
+    }
+
     fun testTts(baseUrl: String, apiKey: String, model: String, voice: String, language: String) {
         if (testingTts) return
         testingTts = true
@@ -425,7 +449,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             running = false,
             error = error,
             arenaLink = arenaLink,
-            arenaSendText = sendText
+            arenaSendText = sendText,
+            telegramStatus = null
         )
     }
 
@@ -662,8 +687,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             projectStore.save(updated)
             syncProjectCollections(updated)
             finishAutoFlow(projectId, arenaLink = arenaLink)
+            val sendText = "$arenaLink eksekusi perintah yang ada di link tersebut"
+            val telegramNote = sendTelegramArenaText(projectId, sendText)
             autoNotice = "Auto selesai: \"${updated.title}\" (VO + transkrip + link arena siap)."
-            notify("Auto: \"${updated.title}\" siap (VO + transkrip + link arena).")
+            notify(
+                "Auto: \"${updated.title}\" siap (VO + transkrip + link arena)." +
+                    if (telegramNote != null) " Telegram: $telegramNote" else ""
+            )
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -671,6 +701,35 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             finishAutoFlow(projectId, error = message)
             autoNotice = "Auto: $message"
             notify("Auto: VO \"${updated.title}\" siap, tapi link arena gagal.")
+        }
+    }
+
+    private suspend fun sendTelegramArenaText(projectId: String, text: String): String? {
+        val cfg = settings
+        val token = cfg.telegramBotToken.trim()
+        val chatId = cfg.telegramChatId.trim()
+        if (token.isBlank() || chatId.isBlank()) return null
+        val flow = autoFlow
+        if (flow?.projectId == projectId) {
+            autoFlow = flow.copy(telegramStatus = "Mengirim ke Telegram...")
+        }
+        return try {
+            telegramClient.sendMessage(token, chatId, text)
+            val status = "Terkirim ke Telegram."
+            val currentFlow = autoFlow
+            if (currentFlow?.projectId == projectId) {
+                autoFlow = currentFlow.copy(telegramStatus = status)
+            }
+            status
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            val status = "Gagal kirim Telegram: ${error.message ?: "tidak diketahui"}"
+            val currentFlow = autoFlow
+            if (currentFlow?.projectId == projectId) {
+                autoFlow = currentFlow.copy(telegramStatus = status)
+            }
+            status
         }
     }
 
