@@ -45,6 +45,15 @@ fun formatTime(ms: Long): String {
 fun stripLeadingVoLink(prompt: String): String =
     prompt.replace(Regex("^(?i)\\s*link\\s+vo\\s*:[^\\n]*\\n?"), "").trim()
 
+const val DEFAULT_LINK_SUFFIX = "eksekusi perintah yang ada di link tersebut"
+
+fun buildLinkMessage(link: String, suffix: String): String {
+    val cleanLink = link.trim()
+    if (cleanLink.isBlank()) return ""
+    val extra = suffix.trim()
+    return if (extra.isBlank()) cleanLink else "$cleanLink $extra"
+}
+
 fun buildArenaBlock(voLink: String, masterPrompt: String): String {
     val link = voLink.trim()
     val prompt = stripLeadingVoLink(masterPrompt)

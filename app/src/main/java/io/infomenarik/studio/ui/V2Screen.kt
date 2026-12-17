@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.infomenarik.studio.StudioViewModel
 import io.infomenarik.studio.data.AutoFlowState
 import io.infomenarik.studio.data.VmPhase
+import io.infomenarik.studio.util.buildLinkMessage
 
 @Composable
 fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
@@ -228,7 +229,7 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
 
         val latest = viewModel.projects.firstOrNull { it.arenaLink.isNotBlank() }
         if (latest != null) {
-            val sendText = "${latest.arenaLink} eksekusi perintah yang ada di link tersebut"
+            val sendText = buildLinkMessage(latest.arenaLink, settings.linkSuffix)
             SectionCard {
                 FieldLabel("Hasil terakhir")
                 Spacer(Modifier.height(4.dp))
@@ -296,6 +297,7 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
             flow = flow,
             viewModel = viewModel,
             arenaUrl = settings.arenaUrl,
+            linkSuffix = settings.linkSuffix,
             onDismiss = { viewModel.dismissAutoFlow() }
         )
     }
@@ -306,10 +308,12 @@ private fun AutoProgressDialog(
     flow: AutoFlowState,
     viewModel: StudioViewModel,
     arenaUrl: String,
+    linkSuffix: String,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val sendText = buildLinkMessage(flow.arenaLink, linkSuffix)
     val steps = listOf(
         "Menyiapkan VM & 9Router",
         "Membuat VO (Gemini TTS)",
@@ -405,22 +409,22 @@ private fun AutoProgressDialog(
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(Modifier.height(10.dp))
-                        SelectionBlock(flow.arenaSendText, height = 110.dp)
+                        SelectionBlock(sendText, height = 110.dp)
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             LimeButton(
                                 text = "Salin link",
                                 onClick = {
-                                    clipboard.setText(AnnotatedString(flow.arenaSendText))
-                                    viewModel.notify("Link + instruksi disalin.")
+                                    clipboard.setText(AnnotatedString(sendText))
+                                    viewModel.notify("Link + teks disalin.")
                                 },
                                 modifier = Modifier.weight(1f)
                             )
                             PrimaryButton(
                                 text = "Buka arena.ai",
                                 onClick = {
-                                    clipboard.setText(AnnotatedString(flow.arenaSendText))
-                                    viewModel.notify("Link + instruksi disalin.")
+                                    clipboard.setText(AnnotatedString(sendText))
+                                    viewModel.notify("Link + teks disalin.")
                                     openArenaInChrome(context, arenaUrl)
                                 },
                                 modifier = Modifier.weight(1f)

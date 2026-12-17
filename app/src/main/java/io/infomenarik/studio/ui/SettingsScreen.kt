@@ -44,6 +44,7 @@ import io.infomenarik.studio.StudioViewModel
 import io.infomenarik.studio.data.AppSettings
 import io.infomenarik.studio.data.TTS_MODELS
 import io.infomenarik.studio.net.Http
+import io.infomenarik.studio.util.DEFAULT_LINK_SUFFIX
 
 @Composable
 fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
@@ -69,6 +70,7 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
     var telegramBotToken by remember { mutableStateOf(initial.telegramBotToken) }
     var telegramChatId by remember { mutableStateOf(initial.telegramChatId) }
     var showTelegramToken by remember { mutableStateOf(false) }
+    var linkSuffix by remember { mutableStateOf(initial.linkSuffix) }
 
     fun draft() = AppSettings(
         routerBase = routerBase,
@@ -87,7 +89,8 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
         autoPromptDrop = autoPromptDrop,
         uiMode = uiMode,
         telegramBotToken = telegramBotToken.trim(),
-        telegramChatId = telegramChatId.trim()
+        telegramChatId = telegramChatId.trim(),
+        linkSuffix = linkSuffix.trim()
     )
 
     val latestDraft = rememberUpdatedState(draft())
@@ -400,6 +403,32 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
         Spacer(Modifier.height(12.dp))
 
         SectionCard {
+            FieldLabel("Teks Setelah Link Arena")
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = linkSuffix,
+                onValueChange = { linkSuffix = it },
+                modifier = Modifier.fillMaxWidth().scrollOnFocus(),
+                minLines = 2,
+                maxLines = 4,
+                label = { Text("Teks tambahan setelah link") },
+                placeholder = { Text(DEFAULT_LINK_SUFFIX) }
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Dipakai saat Salin link, Buka arena.ai, kartu Hasil terakhir, dan auto kirim Telegram. Kosongkan kalau hanya ingin link polos. Bisa diubah kapan saja tanpa update APK.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+            Spacer(Modifier.height(4.dp))
+            TextButton(onClick = { linkSuffix = DEFAULT_LINK_SUFFIX }) {
+                Text("Pakai teks default")
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        SectionCard {
             FieldLabel("Auto Kirim Telegram")
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
@@ -519,7 +548,8 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
                         autoPromptDrop = autoPromptDrop,
                         uiMode = uiMode,
                         telegramBotToken = telegramBotToken.trim(),
-                        telegramChatId = telegramChatId.trim()
+                        telegramChatId = telegramChatId.trim(),
+                        linkSuffix = linkSuffix.trim()
                     )
                 )
             },

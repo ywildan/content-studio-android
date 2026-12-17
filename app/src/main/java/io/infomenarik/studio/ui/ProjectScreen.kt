@@ -65,6 +65,7 @@ import io.infomenarik.studio.data.VmPhase
 import io.infomenarik.studio.data.VmState
 import io.infomenarik.studio.net.Http
 import io.infomenarik.studio.util.buildArenaBlock
+import io.infomenarik.studio.util.buildLinkMessage
 import io.infomenarik.studio.util.estimatedSeconds
 import io.infomenarik.studio.util.formatBytes
 import io.infomenarik.studio.util.sha256
@@ -646,7 +647,7 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
     val linkBusy = viewModel.arenaLinkBusy
     val linkError = viewModel.arenaLinkError
     val arenaSendText = if (project.arenaLink.isNotBlank()) {
-        "${project.arenaLink} eksekusi perintah yang ada di link tersebut"
+        buildLinkMessage(project.arenaLink, viewModel.settings.linkSuffix)
     } else {
         ""
     }

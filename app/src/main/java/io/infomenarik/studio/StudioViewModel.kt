@@ -27,6 +27,7 @@ import io.infomenarik.studio.net.PromptDropEntry
 import io.infomenarik.studio.net.TelegramClient
 import io.infomenarik.studio.net.TtsClient
 import io.infomenarik.studio.util.buildArenaBlock
+import io.infomenarik.studio.util.buildLinkMessage
 import io.infomenarik.studio.util.formatBytes
 import io.infomenarik.studio.util.sanitizeFileName
 import io.infomenarik.studio.util.sha256
@@ -439,7 +440,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val flow = autoFlow ?: return
         if (flow.projectId != projectId) return
         val sendText = if (arenaLink.isNotBlank()) {
-            "$arenaLink eksekusi perintah yang ada di link tersebut"
+            buildLinkMessage(arenaLink, settings.linkSuffix)
         } else {
             ""
         }
@@ -687,7 +688,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             projectStore.save(updated)
             syncProjectCollections(updated)
             finishAutoFlow(projectId, arenaLink = arenaLink)
-            val sendText = "$arenaLink eksekusi perintah yang ada di link tersebut"
+            val sendText = buildLinkMessage(arenaLink, settings.linkSuffix)
             val telegramNote = sendTelegramArenaText(projectId, sendText)
             autoNotice = "Auto selesai: \"${updated.title}\" (VO + transkrip + link arena siap)."
             notify(

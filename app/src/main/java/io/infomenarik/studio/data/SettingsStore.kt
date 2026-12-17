@@ -1,6 +1,7 @@
 package io.infomenarik.studio.data
 
 import android.content.Context
+import io.infomenarik.studio.util.DEFAULT_LINK_SUFFIX
 
 const val DEFAULT_ROUTER_BASE = "https://router.neuraly.web.id"
 private const val LEGACY_ROUTER_BASE = "https://rmswh74.abc-tunnel.us"
@@ -22,7 +23,8 @@ data class AppSettings(
     val autoPromptDrop: Boolean = false,
     val uiMode: String = "V1",
     val telegramBotToken: String = "",
-    val telegramChatId: String = ""
+    val telegramChatId: String = "",
+    val linkSuffix: String = DEFAULT_LINK_SUFFIX
 )
 
 class SettingsStore(context: Context) {
@@ -54,7 +56,8 @@ class SettingsStore(context: Context) {
             autoPromptDrop = prefs.getBoolean("autoPromptDrop", false),
             uiMode = prefs.getString("uiMode", "V1")?.takeIf { it == "V2" } ?: "V1",
             telegramBotToken = prefs.getString("telegramBotToken", "").orEmpty(),
-            telegramChatId = prefs.getString("telegramChatId", "").orEmpty()
+            telegramChatId = prefs.getString("telegramChatId", "").orEmpty(),
+            linkSuffix = prefs.getString("linkSuffix", null) ?: DEFAULT_LINK_SUFFIX
         )
     }
 
@@ -77,6 +80,7 @@ class SettingsStore(context: Context) {
             .putString("uiMode", settings.uiMode)
             .putString("telegramBotToken", settings.telegramBotToken)
             .putString("telegramChatId", settings.telegramChatId)
+            .putString("linkSuffix", settings.linkSuffix)
             .apply()
     }
 
