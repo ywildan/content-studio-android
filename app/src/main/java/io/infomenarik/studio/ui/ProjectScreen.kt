@@ -859,7 +859,7 @@ private fun StepFinal(
             Column(modifier = Modifier.weight(1f)) {
                 FieldLabel("Video final")
                 Text(
-                    "Upload langsung dari HP ke GetShared",
+                    "Upload langsung dari HP ke PromptDrop (fallback GetShared)",
                     style = MaterialTheme.typography.bodySmall,
                     color = StudioColors.Muted
                 )

@@ -106,7 +106,7 @@ class PromptDropClient {
             .replace("+", "%20")
         val encodedName = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
         val request = Request.Builder()
-            .url("$base/api/file?name=$encodedName")
+            .url("$base/api/file?name=$encodedName&keep=1")
             .header("x-prompt-key", syncKey.trim())
             .header("User-Agent", Http.UA)
             .post(file.asRequestBody(mime.toMediaType()))

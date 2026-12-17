@@ -1338,7 +1338,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val project = current ?: return
         val resolver = app.contentResolver
         val displayName = queryDisplayName(uri) ?: "video.mp4"
-        val safeName = sanitizeFileName(displayName)
+        val safeName = ensureVideoExtension(displayName)
+        val mime = videoMime(safeName)
         val temp = File(app.cacheDir, "upload-" + System.currentTimeMillis() + "-" + safeName)
 
         busy = "Menyiapkan video..."
@@ -1349,18 +1350,56 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         temp.outputStream().use { output -> input.copyTo(output) }
                     } ?: throw IllegalStateException("Tidak bisa membaca file video.")
                 }
-                busy = "Mengunggah video ke GetShared... (bisa beberapa menit)"
-                val result = getSharedClient.upload(
-                    file = temp,
-                    displayName = safeName,
-                    email = settings.email,
-                    mime = "application/octet-stream"
-                )
-                update { it.copy(videoLink = result.link) }
+                val pdBase = Http.normalizeBase(settings.promptDropBase)
+                val pdKey = settings.promptDropSyncKey.trim()
+                val canPromptDrop = pdBase.isNotBlank() && pdKey.isNotBlank()
+                val tooBigForPromptDrop = temp.length() > 95L * 1024 * 1024
+                var link = ""
+                var verified = true
+                var usedPromptDrop = false
+                var promptDropError: String? = null
+                if (canPromptDrop && !tooBigForPromptDrop) {
+                    busy = "Mengunggah video ke PromptDrop..."
+                    try {
+                        link = promptDropClient.uploadFile(
+                            baseUrl = pdBase,
+                            syncKey = pdKey,
+                            file = temp,
+                            displayName = safeName,
+                            mime = mime
+                        ).link
+                        usedPromptDrop = true
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        promptDropError = error.message
+                    }
+                }
+                if (!usedPromptDrop) {
+                    busy = if (tooBigForPromptDrop) {
+                        "Video >95 MB; mengunggah ke GetShared..."
+                    } else {
+                        "Mengunggah video ke GetShared..."
+                    }
+                    val result = getSharedClient.upload(
+                        file = temp,
+                        displayName = safeName,
+                        email = settings.email,
+                        mime = "application/octet-stream"
+                    )
+                    link = result.link
+                    verified = result.verified
+                }
+                update { it.copy(videoLink = link) }
                 saveNow()
                 notify(
-                    if (result.verified) "Video final terupload."
-                    else "Video terupload, tapi verifikasi gagal."
+                    when {
+                        usedPromptDrop -> "Video final terupload ke PromptDrop."
+                        !verified -> "Video terupload, tapi verifikasi gagal."
+                        promptDropError != null -> "Video terupload via GetShared (PromptDrop gagal: $promptDropError)."
+                        tooBigForPromptDrop -> "Video >95 MB; terupload via GetShared."
+                        else -> "Video final terupload via GetShared."
+                    }
                 )
             } catch (error: Exception) {
                 notify(error.message ?: "Upload video gagal.")
@@ -1369,6 +1408,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 busy = null
             }
         }
+    }
+
+    private fun ensureVideoExtension(displayName: String): String {
+        val safe = sanitizeFileName(displayName)
+        val lower = safe.lowercase()
+        if (listOf(".mp4", ".mov", ".webm", ".mkv").any { lower.endsWith(it) }) return safe
+        val base = safe.substringBeforeLast('.', safe).ifBlank { "video" }
+        return "$base.mp4"
+    }
+
+    private fun videoMime(name: String): String = when {
+        name.lowercase().endsWith(".mov") -> "video/quicktime"
+        name.lowercase().endsWith(".webm") -> "video/webm"
+        name.lowercase().endsWith(".mkv") -> "video/x-matroska"
+        else -> "video/mp4"
     }
 
     fun setVideoLink(link: String) {
