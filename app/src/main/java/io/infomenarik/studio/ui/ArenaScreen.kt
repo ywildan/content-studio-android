@@ -65,7 +65,7 @@ fun ArenaScreen(viewModel: StudioViewModel, modifier: Modifier) {
 
     val webView = remember {
         WebView(context).apply {
-            setBackgroundColor(0xFF101116.toInt())
+            setBackgroundColor(0xFF040906.toInt())
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true

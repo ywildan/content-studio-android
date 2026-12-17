@@ -149,7 +149,7 @@ private fun ProjectListScreen(viewModel: StudioViewModel, modifier: Modifier) {
         if (viewModel.projects.isEmpty()) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(2.dp),
                 color = StudioColors.Panel,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
@@ -223,7 +223,7 @@ private fun ProjectCard(project: Project, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(2.dp),
         color = StudioColors.Panel,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
@@ -258,7 +258,7 @@ private fun ProjectCard(project: Project, onClick: () -> Unit) {
 @Composable
 private fun MiniChip(text: String) {
     Surface(
-        shape = RoundedCornerShape(99.dp),
+        shape = RoundedCornerShape(2.dp),
         color = StudioColors.Panel2,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {

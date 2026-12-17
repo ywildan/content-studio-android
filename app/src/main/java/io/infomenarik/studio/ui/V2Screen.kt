@@ -135,7 +135,7 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
                 if (transitional) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 } else if (vmState.phase == VmPhase.READY) {
-                    Surface(shape = RoundedCornerShape(99.dp), color = StudioColors.Lime) {
+                    Surface(shape = RoundedCornerShape(2.dp), color = StudioColors.Lime) {
                         Text(
                             "SIAP",
                             color = StudioColors.Ink,
@@ -322,7 +322,7 @@ private fun AutoProgressDialog(
     )
     Dialog(onDismissRequest = { if (!flow.running) onDismiss() }) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(2.dp),
             color = StudioColors.Panel,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         ) {
@@ -346,18 +346,10 @@ private fun AutoProgressDialog(
                         modifier = Modifier.padding(vertical = 5.dp)
                     ) {
                         when {
-                            done -> Text("✓", color = StudioColors.Lime, fontWeight = FontWeight.Black)
-                            active -> CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = StudioColors.Lime
-                            )
-                            failed -> Text("!", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Black)
-                            else -> Text(
-                                number.toString(),
-                                color = StudioColors.Muted,
-                                fontWeight = FontWeight.Bold
-                            )
+                            done -> Text("[✓]", color = StudioColors.Lime, fontWeight = FontWeight.Bold)
+                            active -> Text("[>]", color = StudioColors.Lime, fontWeight = FontWeight.Bold)
+                            failed -> Text("[!]", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                            else -> Text("[ ]", color = StudioColors.Muted, fontWeight = FontWeight.Bold)
                         }
                         Spacer(Modifier.size(10.dp))
                         Text(

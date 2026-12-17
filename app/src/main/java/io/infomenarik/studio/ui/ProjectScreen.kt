@@ -356,7 +356,7 @@ private fun VmStatusCard(
             }
             when (state.phase) {
                 VmPhase.READY -> {
-                    Surface(shape = RoundedCornerShape(99.dp), color = StudioColors.Lime) {
+                    Surface(shape = RoundedCornerShape(2.dp), color = StudioColors.Lime) {
                         Text(
                             "SIAP",
                             color = StudioColors.Ink,
@@ -700,7 +700,7 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
                 )
             }
             Surface(
-                shape = RoundedCornerShape(99.dp),
+                shape = RoundedCornerShape(2.dp),
                 color = StudioColors.Panel2,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
@@ -865,7 +865,7 @@ private fun StepFinal(
                 )
             }
             if (project.videoLink.isNotBlank()) {
-                Surface(shape = RoundedCornerShape(7.dp), color = StudioColors.Lime) {
+                Surface(shape = RoundedCornerShape(2.dp), color = StudioColors.Lime) {
                     Text(
                         "SELESAI",
                         color = StudioColors.Ink,

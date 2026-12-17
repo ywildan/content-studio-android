@@ -52,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -113,15 +114,15 @@ fun AppHeader(
         Column(modifier = Modifier.weight(1f)) {
             if (kicker != null) {
                 Text(
-                    text = kicker.uppercase(Locale.US),
+                    text = "> " + kicker.uppercase(Locale.US),
                     color = MaterialTheme.colorScheme.primary,
                     fontSize = 10.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 1.6.sp
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp
                 )
             }
             Text(
-                text = title.ifBlank { "Tanpa judul" },
+                text = "$ " + title.ifBlank { "Tanpa judul" },
                 style = MaterialTheme.typography.headlineMedium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -138,21 +139,21 @@ fun SectionCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(2.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
-        Column(modifier = Modifier.padding(16.dp), content = content)
+        Column(modifier = Modifier.padding(14.dp), content = content)
     }
 }
 
 @Composable
 fun FieldLabel(text: String) {
     Text(
-        text = text.uppercase(Locale.US),
+        text = "> " + text.uppercase(Locale.US),
         style = MaterialTheme.typography.labelMedium,
-        color = StudioColors.Muted,
-        letterSpacing = 1.2.sp
+        color = MaterialTheme.colorScheme.primary,
+        letterSpacing = 0.8.sp
     )
 }
 
@@ -165,15 +166,15 @@ fun PrimaryButton(
 ) {
     Button(
         onClick = onClick,
-        modifier = modifier.height(48.dp),
+        modifier = modifier.height(46.dp),
         enabled = enabled,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(2.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary
         )
     ) {
-        Text(text, fontWeight = FontWeight.ExtraBold)
+        Text(text, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -188,7 +189,7 @@ fun SecondaryButton(
         onClick = onClick,
         modifier = modifier.height(46.dp),
         enabled = enabled,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(2.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
     ) {
@@ -205,15 +206,15 @@ fun LimeButton(
 ) {
     Button(
         onClick = onClick,
-        modifier = modifier.height(48.dp),
+        modifier = modifier.height(46.dp),
         enabled = enabled,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(2.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.secondary,
             contentColor = MaterialTheme.colorScheme.onSecondary
         )
     ) {
-        Text(text, fontWeight = FontWeight.ExtraBold)
+        Text(text, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -224,13 +225,13 @@ fun InfoBox(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(2.dp),
         color = MaterialTheme.colorScheme.tertiaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f))
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
-                text = text,
+                "> " + text,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onTertiaryContainer
             )
@@ -244,21 +245,21 @@ fun WarningBox(items: List<String>) {
     if (items.isEmpty()) return
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(2.dp),
         color = MaterialTheme.colorScheme.errorContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
-                "Perlu dicek:",
-                fontWeight = FontWeight.ExtraBold,
+                "[!] Perlu dicek:",
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onErrorContainer,
                 fontSize = 13.sp
             )
             Spacer(Modifier.height(4.dp))
             items.forEach { item ->
                 Text(
-                    "• $item",
+                    "- $item",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer
                 )
@@ -292,20 +293,19 @@ fun LinkRow(label: String, url: String, onCopy: (String) -> Unit) {
 @Composable
 fun StageBadge(stage: Int) {
     val color = when (stage) {
-        1 -> StudioColors.Canvas
-        2 -> StudioColors.Lavender
-        3 -> StudioColors.Cobalt
-        else -> StudioColors.Lime
+        1 -> Color(0xFF9FE8B0)
+        2 -> Color(0xFF7CF59A)
+        3 -> Color(0xFF5FD8B5)
+        else -> Color(0xFFBEF7C9)
     }
-    val textColor = if (stage == 3) StudioColors.SoftWhite else StudioColors.Ink
-    Surface(shape = RoundedCornerShape(7.dp), color = color) {
+    Surface(shape = RoundedCornerShape(2.dp), color = color) {
         Text(
-            stageLabel(stage).uppercase(Locale.US),
-            color = textColor,
+            "[${stageLabel(stage).uppercase(Locale.US)}]",
+            color = StudioColors.Ink,
             fontSize = 10.sp,
-            fontWeight = FontWeight.Black,
-            letterSpacing = 0.8.sp,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.4.sp,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
     }
 }
@@ -325,22 +325,22 @@ fun Stepper(stage: Int, onSelect: (Int) -> Unit) {
                 modifier = Modifier
                     .weight(1f)
                     .clickable { onSelect(n) },
-                shape = RoundedCornerShape(12.dp),
-                color = if (active) StudioColors.Canvas else StudioColors.Panel,
+                shape = RoundedCornerShape(2.dp),
+                color = if (active) StudioColors.Lime else StudioColors.Panel,
                 border = BorderStroke(
                     1.dp,
                     when {
-                        done -> StudioColors.Lime.copy(alpha = 0.55f)
-                        active -> StudioColors.Canvas
+                        done -> StudioColors.Lime.copy(alpha = 0.5f)
+                        active -> StudioColors.Lime
                         else -> StudioColors.Line
                     }
                 )
             ) {
-                Column(modifier = Modifier.padding(horizontal = 7.dp, vertical = 8.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp)) {
                     Text(
-                        if (done) "✓" else n.toString(),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Black,
+                        if (done) "[✓]" else "[$n]",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
                         color = when {
                             done -> StudioColors.Lime
                             active -> StudioColors.Ink
@@ -348,8 +348,8 @@ fun Stepper(stage: Int, onSelect: (Int) -> Unit) {
                         }
                     )
                     Text(
-                        STAGE_LABELS[n],
-                        fontSize = 10.sp,
+                        STAGE_LABELS[n].uppercase(Locale.US),
+                        fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -374,7 +374,7 @@ fun BusyBar(label: String) {
                 color = MaterialTheme.colorScheme.primary
             )
             Spacer(Modifier.height(8.dp))
-            Text(label, style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
+            Text("> $label", style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
         }
     }
 }
@@ -421,7 +421,7 @@ fun AudioPlayer(path: String, version: Long = 0L, modifier: Modifier = Modifier)
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(2.dp),
         color = StudioColors.Ink,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
@@ -486,7 +486,7 @@ fun VoiceDropdown(
             onClick = { expanded = true },
             enabled = enabled,
             modifier = Modifier.fillMaxWidth().height(46.dp),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(2.dp),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         ) {
             Text(value.ifBlank { "Pilih voice" }, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
@@ -514,20 +514,21 @@ fun VoiceDropdown(
 fun SelectionBlock(text: String, modifier: Modifier = Modifier, height: Dp = 310.dp) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = StudioColors.Canvas
+        shape = RoundedCornerShape(2.dp),
+        color = StudioColors.Canvas,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(height)
                 .verticalScroll(rememberScrollState())
-                .padding(14.dp)
+                .padding(12.dp)
         ) {
             SelectionContainer {
                 Text(
                     text = text,
-                    color = StudioColors.Ink,
+                    color = StudioColors.SoftWhite,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
                     lineHeight = 18.sp
