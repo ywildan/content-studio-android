@@ -24,7 +24,8 @@ data class AppSettings(
     val uiMode: String = "V1",
     val telegramBotToken: String = "",
     val telegramChatId: String = "",
-    val linkSuffix: String = DEFAULT_LINK_SUFFIX
+    val linkSuffix: String = DEFAULT_LINK_SUFFIX,
+    val autoCleanAudio: Boolean = true
 )
 
 class SettingsStore(context: Context) {
@@ -57,7 +58,8 @@ class SettingsStore(context: Context) {
             uiMode = prefs.getString("uiMode", "V1")?.takeIf { it == "V2" } ?: "V1",
             telegramBotToken = prefs.getString("telegramBotToken", "").orEmpty(),
             telegramChatId = prefs.getString("telegramChatId", "").orEmpty(),
-            linkSuffix = prefs.getString("linkSuffix", null) ?: DEFAULT_LINK_SUFFIX
+            linkSuffix = prefs.getString("linkSuffix", null) ?: DEFAULT_LINK_SUFFIX,
+            autoCleanAudio = prefs.getBoolean("autoCleanAudio", true)
         )
     }
 
@@ -81,6 +83,7 @@ class SettingsStore(context: Context) {
             .putString("telegramBotToken", settings.telegramBotToken)
             .putString("telegramChatId", settings.telegramChatId)
             .putString("linkSuffix", settings.linkSuffix)
+            .putBoolean("autoCleanAudio", settings.autoCleanAudio)
             .apply()
     }
 

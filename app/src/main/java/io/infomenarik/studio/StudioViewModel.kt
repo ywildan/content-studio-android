@@ -14,6 +14,7 @@ import io.infomenarik.studio.data.AutoFlowState
 import io.infomenarik.studio.data.Project
 import io.infomenarik.studio.data.ProjectStore
 import io.infomenarik.studio.data.SettingsStore
+import io.infomenarik.studio.data.StorageInfo
 import io.infomenarik.studio.data.VmPhase
 import io.infomenarik.studio.data.VmState
 import io.infomenarik.studio.net.GetSharedClient
@@ -118,6 +119,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     var autoFlow by mutableStateOf<AutoFlowState?>(null)
         private set
 
+    var storageInfo by mutableStateOf(StorageInfo())
+        private set
+
     private var arenaLinkJob: Job? = null
     private var autoSyncJob: Job? = null
     private var autoCheckJob: Job? = null
@@ -137,6 +141,134 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingKeepalive = false
 
     private var saveJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { cleanupStaleTempFiles() }
+            if (settings.autoCleanAudio) cleanUploadedAudioFiles()
+            refreshStorageInfo()
+        }
+    }
+
+    /** Hapus sisa berkas sementara: salinan video, transkrip, arena, dan WAV yatim. */
+    private fun cleanupStaleTempFiles() {
+        val cache = app.cacheDir
+        cache.listFiles()?.forEach { file ->
+            if (!file.isFile) return@forEach
+            val name = file.name
+            if (name.startsWith("upload-") || name.startsWith("arena-") || name.endsWith("-transcript.txt")) {
+                file.delete()
+            }
+        }
+        val dir = File(app.filesDir, "projects")
+        val ids = projectStore.list().map { it.id }.toSet()
+        dir.listFiles()?.forEach { file ->
+            if (!file.isFile) return@forEach
+            if (file.name.endsWith(".json.tmp")) file.delete()
+            if (file.extension == "wav" && file.nameWithoutExtension !in ids) file.delete()
+        }
+    }
+
+    private fun dirBytes(dir: File): Long =
+        dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    private fun computeStorageInfo(): StorageInfo {
+        var audioBytes = 0L
+        var audioCount = 0
+        for (project in projectStore.list()) {
+            if (project.audioFile.isBlank()) continue
+            val file = File(project.audioFile)
+            if (file.exists()) {
+                audioBytes += file.length()
+                audioCount += 1
+            }
+        }
+        var cacheBytes = 0L
+        var cacheCount = 0
+        app.cacheDir.listFiles()?.forEach { file ->
+            if (file.isFile) {
+                cacheBytes += file.length()
+                cacheCount += 1
+            }
+        }
+        return StorageInfo(audioBytes, audioCount, cacheBytes, cacheCount)
+    }
+
+    fun refreshStorageInfo() {
+        viewModelScope.launch {
+            val info = withContext(Dispatchers.IO) { computeStorageInfo() }
+            storageInfo = info
+        }
+    }
+
+    /** Hapus WAV lokal untuk project yang sudah punya link VO (tanpa menghapus project). */
+    private suspend fun cleanUploadedAudioFiles(): Long {
+        val snapshot = projectStore.list()
+        val clear = mutableListOf<Project>()
+        var freed = 0L
+        withContext(Dispatchers.IO) {
+            for (project in snapshot) {
+                if (project.voLink.isBlank() || project.audioFile.isBlank()) continue
+                val file = File(project.audioFile)
+                if (file.exists()) {
+                    val size = file.length()
+                    if (!file.delete()) continue
+                    freed += size
+                }
+                clear += project
+            }
+        }
+        if (clear.isNotEmpty()) {
+            for (project in clear) {
+                projectStore.save(project.copy(audioFile = "", audioBytes = 0L))
+            }
+            projects = projectStore.list()
+            current = current?.let { c -> projects.firstOrNull { it.id == c.id } ?: c }
+        }
+        return freed
+    }
+
+    /** Dipanggil setelah upload VO sukses bila autoCleanAudio aktif. */
+    private suspend fun cleanUploadedAudioFor(projectId: String) {
+        val fresh = projectStore.list().firstOrNull { it.id == projectId } ?: return
+        if (fresh.voLink.isBlank()) return
+        val path = fresh.audioFile
+        if (path.isNotBlank()) {
+            withContext(Dispatchers.IO) { runCatching { File(path).delete() } }
+        }
+        val updated = fresh.copy(audioFile = "", audioBytes = 0L)
+        projectStore.save(updated)
+        projects = projectStore.list()
+        if (current?.id == projectId) current = updated
+    }
+
+    fun cleanCacheNow() {
+        if (busy != null) {
+            notify("Tunggu proses selesai dulu.")
+            return
+        }
+        viewModelScope.launch {
+            val freed = withContext(Dispatchers.IO) {
+                val before = dirBytes(app.cacheDir)
+                cleanupStaleTempFiles()
+                before - dirBytes(app.cacheDir)
+            }
+            refreshStorageInfo()
+            notify("Cache sementara dibersihkan (${formatBytes(freed)}).")
+        }
+    }
+
+    fun cleanUploadedAudioNow() {
+        if (busy != null) {
+            notify("Tunggu proses selesai dulu.")
+            return
+        }
+        viewModelScope.launch {
+            val freed = cleanUploadedAudioFiles()
+            refreshStorageInfo()
+            notify("Audio lokal yang sudah terunggah dihapus (${formatBytes(freed)}).")
+        }
+    }
 
     fun notify(message: String) {
         toast = message
@@ -653,6 +785,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 )
             } finally {
                 withContext(Dispatchers.IO) { transcript.delete() }
+            }
+            if (settings.autoCleanAudio) {
+                withContext(Dispatchers.IO) { runCatching { audioFile.delete() } }
+                updated = updated.copy(audioFile = "", audioBytes = 0L)
             }
             updated = updated.copy(
                 voLink = audioUpload.link,
@@ -1318,6 +1454,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     verified = audioResult.verified && transcriptResult.verified
                 }
 
+                if (settings.autoCleanAudio) {
+                    cleanUploadedAudioFor(project.id)
+                    refreshStorageInfo()
+                }
                 notify(
                     when {
                         usePromptDrop -> "VO + transkrip terupload ke PromptDrop."

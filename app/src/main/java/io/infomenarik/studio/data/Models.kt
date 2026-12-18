@@ -79,3 +79,11 @@ data class Project(
         )
     }
 }
+
+/** Ringkasan pemakaian penyimpanan lokal yang ditampilkan di Pengaturan. */
+data class StorageInfo(
+    val audioBytes: Long = 0L,
+    val audioCount: Int = 0,
+    val cacheBytes: Long = 0L,
+    val cacheCount: Int = 0
+)

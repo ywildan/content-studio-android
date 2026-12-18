@@ -45,6 +45,7 @@ import io.infomenarik.studio.data.AppSettings
 import io.infomenarik.studio.data.TTS_MODELS
 import io.infomenarik.studio.net.Http
 import io.infomenarik.studio.util.DEFAULT_LINK_SUFFIX
+import io.infomenarik.studio.util.formatBytes
 
 @Composable
 fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
@@ -71,6 +72,7 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
     var telegramChatId by remember { mutableStateOf(initial.telegramChatId) }
     var showTelegramToken by remember { mutableStateOf(false) }
     var linkSuffix by remember { mutableStateOf(initial.linkSuffix) }
+    var autoCleanAudio by remember { mutableStateOf(initial.autoCleanAudio) }
 
     fun draft() = AppSettings(
         routerBase = routerBase,
@@ -90,11 +92,13 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
         uiMode = uiMode,
         telegramBotToken = telegramBotToken.trim(),
         telegramChatId = telegramChatId.trim(),
-        linkSuffix = linkSuffix.trim()
+        linkSuffix = linkSuffix.trim(),
+        autoCleanAudio = autoCleanAudio
     )
 
     val latestDraft = rememberUpdatedState(draft())
     DisposableEffect(Unit) {
+        viewModel.refreshStorageInfo()
         onDispose { viewModel.saveSettingsSilently(latestDraft.value) }
     }
 
@@ -525,6 +529,51 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
             )
         }
 
+        Spacer(Modifier.height(12.dp))
+
+        SectionCard {
+            FieldLabel("Pembersih penyimpanan")
+            Spacer(Modifier.height(6.dp))
+            val info = viewModel.storageInfo
+            Text(
+                "Audio VO lokal: ${formatBytes(info.audioBytes)} (${info.audioCount} project) · Cache sementara: ${formatBytes(info.cacheBytes)} (${info.cacheCount} file)",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Hapus audio lokal setelah upload", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "VO tersimpan di PromptDrop/GetShared; file .wav di HP dihapus otomatis supaya penyimpanan tidak menumpuk. Matikan bila ingin tetap bisa memutar VO dari HP.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StudioColors.Muted
+                    )
+                }
+                Spacer(Modifier.size(10.dp))
+                Switch(checked = autoCleanAudio, onCheckedChange = { autoCleanAudio = it })
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                SecondaryButton(
+                    text = "Bersihkan cache",
+                    onClick = { viewModel.cleanCacheNow() },
+                    modifier = Modifier.weight(1f)
+                )
+                SecondaryButton(
+                    text = "Hapus audio terunggah",
+                    onClick = { viewModel.cleanUploadedAudioNow() },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Cache berisi salinan video sementara dan transkrip yang ditinggalkan upload gagal. Tombol hapus audio hanya menyentuh project yang sudah punya link VO.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+        }
+
         Spacer(Modifier.height(16.dp))
 
         PrimaryButton(
@@ -549,7 +598,8 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
                         uiMode = uiMode,
                         telegramBotToken = telegramBotToken.trim(),
                         telegramChatId = telegramChatId.trim(),
-                        linkSuffix = linkSuffix.trim()
+                        linkSuffix = linkSuffix.trim(),
+                        autoCleanAudio = autoCleanAudio
                     )
                 )
             },
