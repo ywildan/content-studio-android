@@ -1,5 +1,15 @@
 package io.infomenarik.studio.ui
 
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
+import android.view.WindowManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +39,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,13 +49,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -51,6 +66,7 @@ import io.infomenarik.studio.StudioViewModel
 import io.infomenarik.studio.data.AutoFlowState
 import io.infomenarik.studio.data.VmPhase
 import io.infomenarik.studio.util.buildLinkMessage
+import kotlinx.coroutines.delay
 
 @Composable
 fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
@@ -161,12 +177,20 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PrimaryButton(
-                    text = "Hidupkan mesin",
-                    onClick = { viewModel.powerOnVm() },
-                    modifier = Modifier.weight(1f),
-                    enabled = !transitional && vmState.phase != VmPhase.READY
-                )
+                if (vmState.phase == VmPhase.READY) {
+                    PrimaryButton(
+                        text = "Matikan mesin",
+                        onClick = { showStopDialog = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    PrimaryButton(
+                        text = "Hidupkan mesin",
+                        onClick = { viewModel.powerOnVm() },
+                        modifier = Modifier.weight(1f),
+                        enabled = !transitional
+                    )
+                }
                 SecondaryButton(
                     text = "Jalankan anti-idle",
                     onClick = { viewModel.runKeepalive() },
@@ -187,12 +211,6 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
                     style = MaterialTheme.typography.bodySmall,
                     color = StudioColors.Muted
                 )
-            }
-            if (vmState.phase == VmPhase.READY) {
-                Spacer(Modifier.height(2.dp))
-                TextButton(onClick = { showStopDialog = true }) {
-                    Text("Matikan mesin VM", color = MaterialTheme.colorScheme.error)
-                }
             }
             if (vmState.phase == VmPhase.ERROR) {
                 Spacer(Modifier.height(8.dp))
@@ -333,27 +351,66 @@ private fun AutoProgressDialog(
         "Upload VO + transkrip",
         "Membuat link arena"
     )
-    Dialog(onDismissRequest = { if (!flow.running) onDismiss() }) {
+    var visible by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
+    var pendingCloseAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    LaunchedEffect(Unit) { visible = true }
+    LaunchedEffect(closing) {
+        if (closing) {
+            delay(180)
+            pendingCloseAction?.invoke()
+        }
+    }
+    fun requestClose(action: () -> Unit = onDismiss) {
+        if (!closing) {
+            pendingCloseAction = action
+            closing = true
+            visible = false
+        }
+    }
+    Dialog(onDismissRequest = { if (!flow.running) requestClose() }) {
+        val dialogView = LocalView.current
+        SideEffect {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window
+            window?.let {
+                it.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                it.setDimAmount(0.5f)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    it.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    it.attributes = it.attributes.apply { blurBehindRadius = 28 }
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(260)),
+            exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.97f, animationSpec = tween(160))
+        ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = StudioColors.Panel,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
-                FieldLabel("Auto dari neuraly")
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    flow.title.ifBlank { "Project baru" },
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                StaggerReveal(visible, 0) {
+                    Column {
+                        FieldLabel("Auto dari neuraly")
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            flow.title.ifBlank { "Project baru" },
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 Spacer(Modifier.height(16.dp))
                 steps.forEachIndexed { index, label ->
                     val number = index + 1
                     val done = number < flow.step || (!flow.running && flow.error == null)
                     val active = flow.running && flow.step == number
                     val failed = !flow.running && flow.error != null && flow.step == number
+                    StaggerReveal(visible, index + 1) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -420,8 +477,11 @@ private fun AutoProgressDialog(
                             }
                         )
                     }
+                    }
                 }
                 Spacer(Modifier.height(14.dp))
+                StaggerReveal(visible, 5) {
+                Column {
                 when {
                     flow.running -> {
                         LinearProgressIndicator(
@@ -440,12 +500,14 @@ private fun AutoProgressDialog(
                         WarningBox(listOf(flow.error))
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SecondaryButton("Tutup", onDismiss, Modifier.weight(1f))
+                            SecondaryButton("Tutup", { requestClose() }, Modifier.weight(1f))
                             SecondaryButton(
                                 "Buka Pengaturan",
                                 {
-                                    onDismiss()
-                                    viewModel.openSettings()
+                                    requestClose {
+                                        onDismiss()
+                                        viewModel.openSettings()
+                                    }
                                 },
                                 Modifier.weight(1f)
                             )
@@ -491,12 +553,33 @@ private fun AutoProgressDialog(
                         Spacer(Modifier.height(10.dp))
                         SecondaryButton(
                             "Tutup",
-                            onDismiss,
+                            { requestClose() },
                             Modifier.fillMaxWidth()
                         )
                     }
                 }
+                }
+                }
             }
         }
+        }
     }
+}
+
+@Composable
+private fun StaggerReveal(visible: Boolean, order: Int, content: @Composable () -> Unit) {
+    val progress by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (visible) 260 else 140,
+            delayMillis = if (visible) 70 + order * 80 else 0
+        ),
+        label = "staggerReveal"
+    )
+    Box(
+        modifier = Modifier.graphicsLayer {
+            alpha = progress
+            translationY = (1f - progress) * 28f
+        }
+    ) { content() }
 }
