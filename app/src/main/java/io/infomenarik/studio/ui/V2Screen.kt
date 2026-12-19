@@ -1,7 +1,9 @@
 package io.infomenarik.studio.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,9 +13,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -100,6 +104,15 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
             FieldLabel("Status mesin")
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(
+                    when (vmState.phase) {
+                        VmPhase.READY -> StudioColors.Lime
+                        VmPhase.ERROR, VmPhase.PAUSED -> MaterialTheme.colorScheme.error
+                        VmPhase.STOPPED -> StudioColors.Muted
+                        else -> StudioColors.Amber
+                    }
+                )
+                Spacer(Modifier.size(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         when (vmState.phase) {
@@ -135,7 +148,7 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
                 if (transitional) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 } else if (vmState.phase == VmPhase.READY) {
-                    Surface(shape = RoundedCornerShape(2.dp), color = StudioColors.Lime) {
+                    Surface(shape = RoundedCornerShape(999.dp), color = StudioColors.Lime) {
                         Text(
                             "SIAP",
                             color = StudioColors.Ink,
@@ -314,23 +327,17 @@ private fun AutoProgressDialog(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val sendText = buildLinkMessage(flow.arenaLink, linkSuffix)
-    val commands = listOf(
-        "vm up --wait-router",
-        "tts synth --out vo.wav",
-        "promptdrop upload vo + transkrip",
-        "promptdrop make-arena-link"
-    )
-    val outputs = listOf(
-        "Menyiapkan VM & 9Router",
+    val steps = listOf(
+        "Menyiapkan mesin & 9Router",
         "Membuat VO (Gemini TTS)",
-        "Upload VO + transkrip ke PromptDrop",
+        "Upload VO + transkrip",
         "Membuat link arena"
     )
     Dialog(onDismissRequest = { if (!flow.running) onDismiss() }) {
         Surface(
-            shape = RoundedCornerShape(2.dp),
+            shape = RoundedCornerShape(24.dp),
             color = StudioColors.Panel,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
                 FieldLabel("Auto dari neuraly")
@@ -341,70 +348,97 @@ private fun AutoProgressDialog(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "neuraly@content-studio:~$ ./auto-run --from neuraly",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = StudioColors.Lime,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(6.dp))
-                commands.forEachIndexed { index, command ->
+                Spacer(Modifier.height(16.dp))
+                steps.forEachIndexed { index, label ->
                     val number = index + 1
                     val done = number < flow.step || (!flow.running && flow.error == null)
                     val active = flow.running && flow.step == number
                     val failed = !flow.running && flow.error != null && flow.step == number
-                    val tag = when {
-                        done -> "ok "
-                        active -> "run"
-                        failed -> "err"
-                        else -> "   "
-                    }
-                    Text(
-                        "[$tag] $ $command",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = when {
-                            active -> StudioColors.Lime
-                            failed -> MaterialTheme.colorScheme.error
-                            done -> StudioColors.SoftWhite
-                            else -> StudioColors.Muted
-                        },
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
-                    )
-                    if (done || active || failed) {
-                        val arrow = when {
-                            done -> "ok"
-                            active -> "..."
-                            else -> "gagal"
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .background(
+                                    color = when {
+                                        done -> StudioColors.LimeSoft
+                                        active -> StudioColors.Lime
+                                        failed -> MaterialTheme.colorScheme.errorContainer
+                                        else -> StudioColors.Panel2
+                                    },
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when {
+                                done -> Icon(
+                                    Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = StudioColors.Lime,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                active -> CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp,
+                                    color = StudioColors.Ink
+                                )
+                                else -> Text(
+                                    "$number",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (failed) MaterialTheme.colorScheme.error else StudioColors.Muted
+                                )
+                            }
                         }
+                        Spacer(Modifier.size(10.dp))
                         Text(
-                            "       -> ${outputs[index]} [$arrow]",
-                            style = MaterialTheme.typography.bodySmall,
+                            label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                             color = when {
                                 failed -> MaterialTheme.colorScheme.error
-                                active -> StudioColors.Lime
+                                done || active -> StudioColors.SoftWhite
+                                else -> StudioColors.Muted
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            when {
+                                done -> "Selesai"
+                                active -> "Berjalan"
+                                failed -> "Gagal"
+                                else -> "Menunggu"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when {
+                                done -> StudioColors.Lime
+                                active -> StudioColors.Amber
+                                failed -> MaterialTheme.colorScheme.error
                                 else -> StudioColors.Muted
                             }
                         )
                     }
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(14.dp))
                 when {
                     flow.running -> {
                         LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = StudioColors.Lime
+                            modifier = Modifier.fillMaxWidth().height(6.dp),
+                            color = StudioColors.Lime,
+                            trackColor = StudioColors.Line
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "> ${flow.label}_",
+                            flow.label,
                             style = MaterialTheme.typography.bodySmall,
-                            color = StudioColors.Lime
+                            color = StudioColors.Muted
                         )
                     }
                     flow.error != null -> {
                         WarningBox(listOf(flow.error))
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SecondaryButton("Tutup", onDismiss, Modifier.weight(1f))
                             SecondaryButton(
@@ -419,7 +453,7 @@ private fun AutoProgressDialog(
                     }
                     else -> {
                         Text(
-                            "> selesai: link arena siap dikirim.",
+                            "Selesai — link arena siap dikirim.",
                             color = StudioColors.Lime,
                             fontWeight = FontWeight.Bold
                         )
@@ -445,33 +479,16 @@ private fun AutoProgressDialog(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        Spacer(Modifier.height(8.dp))
                         flow.telegramStatus?.let { status ->
-                            val sending = status.startsWith("Mengirim")
                             val failed = status.startsWith("Gagal")
-                            val tag = when {
-                                sending -> "run"
-                                failed -> "err"
-                                else -> "ok "
-                            }
-                            val color = when {
-                                failed -> MaterialTheme.colorScheme.error
-                                sending -> StudioColors.Lime
-                                else -> StudioColors.SoftWhite
-                            }
+                            Spacer(Modifier.height(10.dp))
                             Text(
-                                "[$tag] $ telegram send --link",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = color,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                "       -> $status",
+                                "Telegram · $status",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (failed) MaterialTheme.colorScheme.error else StudioColors.Muted
                             )
-                            Spacer(Modifier.height(6.dp))
                         }
+                        Spacer(Modifier.height(10.dp))
                         SecondaryButton(
                             "Tutup",
                             onDismiss,

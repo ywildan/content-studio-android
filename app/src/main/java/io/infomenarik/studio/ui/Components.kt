@@ -3,6 +3,7 @@ package io.infomenarik.studio.ui
 import android.media.MediaPlayer
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,12 +21,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -39,6 +42,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -103,7 +107,7 @@ fun AppHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 12.dp),
+            .padding(top = 14.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onBack != null) {
@@ -114,7 +118,7 @@ fun AppHeader(
         Column(modifier = Modifier.weight(1f)) {
             if (kicker != null) {
                 Text(
-                    text = "> " + kicker.uppercase(Locale.US),
+                    text = kicker.uppercase(Locale.US),
                     color = MaterialTheme.colorScheme.primary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
@@ -122,7 +126,7 @@ fun AppHeader(
                 )
             }
             Text(
-                text = "$ " + title.ifBlank { "Tanpa judul" },
+                text = title.ifBlank { "Tanpa judul" },
                 style = MaterialTheme.typography.headlineMedium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -133,27 +137,36 @@ fun AppHeader(
 }
 
 @Composable
+fun StatusDot(color: Color) {
+    Box(
+        modifier = Modifier
+            .size(10.dp)
+            .background(color, CircleShape)
+    )
+}
+
+@Composable
 fun SectionCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(2.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
     ) {
-        Column(modifier = Modifier.padding(14.dp), content = content)
+        Column(modifier = Modifier.padding(16.dp), content = content)
     }
 }
 
 @Composable
 fun FieldLabel(text: String) {
     Text(
-        text = "> " + text.uppercase(Locale.US),
+        text = text.uppercase(Locale.US),
         style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.primary,
-        letterSpacing = 0.8.sp
+        color = StudioColors.Muted,
+        letterSpacing = 0.9.sp
     )
 }
 
@@ -166,9 +179,9 @@ fun PrimaryButton(
 ) {
     Button(
         onClick = onClick,
-        modifier = modifier.height(46.dp),
+        modifier = modifier.height(50.dp),
         enabled = enabled,
-        shape = RoundedCornerShape(2.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary
@@ -187,11 +200,14 @@ fun SecondaryButton(
 ) {
     OutlinedButton(
         onClick = onClick,
-        modifier = modifier.height(46.dp),
+        modifier = modifier.height(50.dp),
         enabled = enabled,
-        shape = RoundedCornerShape(2.dp),
+        shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = StudioColors.Panel2,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        )
     ) {
         Text(text, fontWeight = FontWeight.Bold)
     }
@@ -206,12 +222,12 @@ fun LimeButton(
 ) {
     Button(
         onClick = onClick,
-        modifier = modifier.height(46.dp),
+        modifier = modifier.height(50.dp),
         enabled = enabled,
-        shape = RoundedCornerShape(2.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.secondary,
-            contentColor = MaterialTheme.colorScheme.onSecondary
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
         )
     ) {
         Text(text, fontWeight = FontWeight.Bold)
@@ -225,13 +241,13 @@ fun InfoBox(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(2.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.tertiaryContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f))
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
-                "> " + text,
+                text,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onTertiaryContainer
             )
@@ -245,13 +261,13 @@ fun WarningBox(items: List<String>) {
     if (items.isEmpty()) return
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(2.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.errorContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
-                "[!] Perlu dicek:",
+                "Perlu dicek",
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onErrorContainer,
                 fontSize = 13.sp
@@ -259,7 +275,7 @@ fun WarningBox(items: List<String>) {
             Spacer(Modifier.height(4.dp))
             items.forEach { item ->
                 Text(
-                    "- $item",
+                    "•  $item",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer
                 )
@@ -275,11 +291,11 @@ fun LinkRow(label: String, url: String, onCopy: (String) -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
+            Text(label.uppercase(Locale.US), style = MaterialTheme.typography.labelSmall, color = StudioColors.Muted)
             Text(
                 url.ifBlank { "-" },
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (url.isBlank()) StudioColors.Muted else StudioColors.Lime,
+                color = if (url.isBlank()) StudioColors.Muted else StudioColors.Cobalt,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -292,74 +308,94 @@ fun LinkRow(label: String, url: String, onCopy: (String) -> Unit) {
 
 @Composable
 fun StageBadge(stage: Int) {
-    val color = when (stage) {
-        1 -> Color(0xFF9FE8B0)
-        2 -> Color(0xFF7CF59A)
-        3 -> Color(0xFF5FD8B5)
-        else -> Color(0xFFBEF7C9)
+    val (container, content) = when (stage) {
+        1 -> StudioColors.Panel2 to StudioColors.SoftWhite
+        2 -> Color(0xFF17303F) to StudioColors.Cobalt
+        3 -> Color(0xFF3A2C14) to StudioColors.Amber
+        else -> StudioColors.LimeSoft to StudioColors.Lime
     }
-    Surface(shape = RoundedCornerShape(2.dp), color = color) {
+    Surface(shape = RoundedCornerShape(999.dp), color = container) {
         Text(
-            "[${stageLabel(stage).uppercase(Locale.US)}]",
-            color = StudioColors.Ink,
-            fontSize = 10.sp,
+            stageLabel(stage),
+            color = content,
+            fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 0.4.sp,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
     }
 }
 
+/** Timeline pipeline horizontal: simpul lingkaran + garis penghubung antar tahap. */
 @Composable
 fun Stepper(stage: Int, onSelect: (Int) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.Top
     ) {
         for (n in 1..4) {
             val active = n == stage
             val done = n < stage
-            Surface(
+            Column(
                 modifier = Modifier
-                    .weight(1f)
+                    .width(52.dp)
                     .clickable { onSelect(n) },
-                shape = RoundedCornerShape(2.dp),
-                color = if (active) StudioColors.Lime else StudioColors.Panel,
-                border = BorderStroke(
-                    1.dp,
-                    when {
-                        done -> StudioColors.Lime.copy(alpha = 0.5f)
-                        active -> StudioColors.Lime
-                        else -> StudioColors.Line
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .background(
+                            color = when {
+                                active -> StudioColors.Lime
+                                done -> StudioColors.LimeSoft
+                                else -> StudioColors.Panel2
+                            },
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (done) {
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = StudioColors.Lime,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Text(
+                            "$n",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (active) StudioColors.Ink else StudioColors.Muted
+                        )
+                    }
+                }
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    STAGE_LABELS[n],
+                    fontSize = 11.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    color = when {
+                        active -> StudioColors.SoftWhite
+                        done -> StudioColors.Lime
+                        else -> StudioColors.Muted
                     }
                 )
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp)) {
-                    Text(
-                        if (done) "[✓]" else "[$n]",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = when {
-                            done -> StudioColors.Lime
-                            active -> StudioColors.Ink
-                            else -> StudioColors.Muted
-                        }
-                    )
-                    Text(
-                        STAGE_LABELS[n].uppercase(Locale.US),
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = when {
-                            done -> StudioColors.Lime
-                            active -> StudioColors.Ink
-                            else -> StudioColors.Muted
-                        }
-                    )
-                }
+            }
+            if (n < 4) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(top = 16.dp)
+                        .height(2.dp)
+                        .background(
+                            if (done) StudioColors.Lime else StudioColors.Line,
+                            RoundedCornerShape(999.dp)
+                        )
+                )
             }
         }
     }
@@ -367,14 +403,15 @@ fun Stepper(stage: Int, onSelect: (Int) -> Unit) {
 
 @Composable
 fun BusyBar(label: String) {
-    Surface(color = StudioColors.Panel2) {
+    Surface(color = StudioColors.Panel) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.primary
+                modifier = Modifier.fillMaxWidth().height(6.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = StudioColors.Line
             )
             Spacer(Modifier.height(8.dp))
-            Text("> $label", style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
+            Text(label, style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
         }
     }
 }
@@ -421,9 +458,9 @@ fun AudioPlayer(path: String, version: Long = 0L, modifier: Modifier = Modifier)
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(2.dp),
-        color = StudioColors.Ink,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        shape = RoundedCornerShape(14.dp),
+        color = StudioColors.Canvas,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             if (!File(path).exists()) {
@@ -462,7 +499,12 @@ fun AudioPlayer(path: String, version: Long = 0L, modifier: Modifier = Modifier)
                         runCatching { player?.seekTo(value.toInt()) }
                     },
                     valueRange = 0f..(duration.coerceAtLeast(1L)).toFloat(),
-                    enabled = ready
+                    enabled = ready,
+                    colors = SliderDefaults.colors(
+                        thumbColor = StudioColors.Lime,
+                        activeTrackColor = StudioColors.Lime,
+                        inactiveTrackColor = StudioColors.Line
+                    )
                 )
                 Row {
                     Text(formatTime(position), fontSize = 11.sp, color = StudioColors.Muted)
@@ -486,7 +528,7 @@ fun VoiceDropdown(
             onClick = { expanded = true },
             enabled = enabled,
             modifier = Modifier.fillMaxWidth().height(46.dp),
-            shape = RoundedCornerShape(2.dp),
+            shape = RoundedCornerShape(14.dp),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         ) {
             Text(value.ifBlank { "Pilih voice" }, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
@@ -514,9 +556,9 @@ fun VoiceDropdown(
 fun SelectionBlock(text: String, modifier: Modifier = Modifier, height: Dp = 310.dp) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(2.dp),
+        shape = RoundedCornerShape(14.dp),
         color = StudioColors.Canvas,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
     ) {
         Box(
             modifier = Modifier

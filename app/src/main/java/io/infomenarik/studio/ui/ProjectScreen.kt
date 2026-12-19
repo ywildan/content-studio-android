@@ -330,6 +330,15 @@ private fun VmStatusCard(
     var showStopDialog by remember { mutableStateOf(false) }
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusDot(
+                when (state.phase) {
+                    VmPhase.READY -> StudioColors.Lime
+                    VmPhase.ERROR, VmPhase.PAUSED -> MaterialTheme.colorScheme.error
+                    VmPhase.STOPPED -> StudioColors.Muted
+                    else -> StudioColors.Amber
+                }
+            )
+            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 FieldLabel("Mesin VM (9Router)")
                 Spacer(Modifier.height(4.dp))
@@ -356,7 +365,7 @@ private fun VmStatusCard(
             }
             when (state.phase) {
                 VmPhase.READY -> {
-                    Surface(shape = RoundedCornerShape(2.dp), color = StudioColors.Lime) {
+                    Surface(shape = RoundedCornerShape(999.dp), color = StudioColors.Lime) {
                         Text(
                             "SIAP",
                             color = StudioColors.Ink,
@@ -700,7 +709,7 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
                 )
             }
             Surface(
-                shape = RoundedCornerShape(2.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = StudioColors.Panel2,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
@@ -865,7 +874,7 @@ private fun StepFinal(
                 )
             }
             if (project.videoLink.isNotBlank()) {
-                Surface(shape = RoundedCornerShape(2.dp), color = StudioColors.Lime) {
+                Surface(shape = RoundedCornerShape(999.dp), color = StudioColors.Lime) {
                     Text(
                         "SELESAI",
                         color = StudioColors.Ink,

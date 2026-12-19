@@ -2,8 +2,10 @@ package io.infomenarik.studio.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -108,7 +110,7 @@ private fun ProjectListScreen(viewModel: StudioViewModel, modifier: Modifier) {
     Column(modifier = modifier.padding(horizontal = 16.dp)) {
         AppHeader(
             title = "Project",
-            kicker = "Pipeline",
+            kicker = "Meja Produksi",
             actions = {
                 IconButton(onClick = { showNewDialog = true }) {
                     Icon(Icons.Rounded.Add, contentDescription = "Project baru")
@@ -149,7 +151,7 @@ private fun ProjectListScreen(viewModel: StudioViewModel, modifier: Modifier) {
         if (viewModel.projects.isEmpty()) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(2.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = StudioColors.Panel,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
@@ -223,9 +225,9 @@ private fun ProjectCard(project: Project, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(2.dp),
+        shape = RoundedCornerShape(20.dp),
         color = StudioColors.Panel,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.Top) {
@@ -251,6 +253,20 @@ private fun ProjectCard(project: Project, onClick: () -> Unit) {
                 if (project.transcriptLink.isNotBlank()) MiniChip("Transkrip")
                 if (project.videoLink.isNotBlank()) MiniChip("Video")
             }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (n in 1..4) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(4.dp)
+                            .background(
+                                if (n <= project.stage) StudioColors.Lime else StudioColors.Line,
+                                RoundedCornerShape(999.dp)
+                            )
+                    )
+                }
+            }
         }
     }
 }
@@ -258,16 +274,15 @@ private fun ProjectCard(project: Project, onClick: () -> Unit) {
 @Composable
 private fun MiniChip(text: String) {
     Surface(
-        shape = RoundedCornerShape(2.dp),
-        color = StudioColors.Panel2,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        shape = RoundedCornerShape(999.dp),
+        color = StudioColors.Panel2
     ) {
         Text(
             text,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             color = if (text == "VO" || text == "Video") StudioColors.Lime else StudioColors.Muted,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
         )
     }
     Spacer(Modifier.width(6.dp))
