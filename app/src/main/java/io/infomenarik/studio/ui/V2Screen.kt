@@ -64,7 +64,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.infomenarik.studio.StudioViewModel
 import io.infomenarik.studio.data.AutoFlowState
-import io.infomenarik.studio.data.VmPhase
+import io.infomenarik.studio.data.RouterPhase
 import io.infomenarik.studio.util.buildLinkMessage
 import kotlinx.coroutines.delay
 
@@ -73,32 +73,29 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val settings = viewModel.settings
-    val vmState = viewModel.vmState
-    val keepaliveNotice = viewModel.keepaliveNotice
+    val routerState = viewModel.routerState
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> viewModel.startVmMonitor()
-                Lifecycle.Event.ON_PAUSE -> viewModel.stopVmMonitor()
+                Lifecycle.Event.ON_RESUME -> viewModel.startRouterMonitor()
+                Lifecycle.Event.ON_PAUSE -> viewModel.stopRouterMonitor()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            viewModel.startVmMonitor()
+            viewModel.startRouterMonitor()
         }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.stopVmMonitor()
+            viewModel.stopRouterMonitor()
         }
     }
 
-    var showStopDialog by remember { mutableStateOf(false) }
     val autoReady = settings.autoPromptDrop && settings.promptDropSyncKey.isNotBlank()
-    val transitional = vmState.phase == VmPhase.CHECKING || vmState.phase == VmPhase.STARTING ||
-        vmState.phase == VmPhase.WAITING_ROUTER || vmState.phase == VmPhase.STOPPING
+    val transitional = routerState.phase == RouterPhase.CHECKING || routerState.phase == RouterPhase.IDLE
 
     Column(
         modifier = modifier
@@ -117,53 +114,43 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
         )
 
         SectionCard {
-            FieldLabel("Status mesin")
+            FieldLabel("Status 9Router")
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StatusDot(
-                    when (vmState.phase) {
-                        VmPhase.READY -> StudioColors.Lime
-                        VmPhase.ERROR, VmPhase.PAUSED -> MaterialTheme.colorScheme.error
-                        VmPhase.STOPPED -> StudioColors.Muted
+                    when (routerState.phase) {
+                        RouterPhase.READY -> StudioColors.Lime
+                        RouterPhase.ERROR -> MaterialTheme.colorScheme.error
                         else -> StudioColors.Amber
                     }
                 )
                 Spacer(Modifier.size(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        when (vmState.phase) {
-                            VmPhase.READY -> "Mesin aktif · 9Router siap"
-                            VmPhase.IDLE -> "Mengecek status mesin..."
-                            VmPhase.CHECKING -> "Mengecek mesin..."
-                            VmPhase.STARTING -> "Menyalakan mesin..."
-                            VmPhase.WAITING_ROUTER -> "Menunggu 9Router..."
-                            VmPhase.STOPPING -> "Mematikan mesin..."
-                            VmPhase.STOPPED -> "Mesin mati"
-                            VmPhase.PAUSED -> "Mesin dijeda (pause)"
-                            VmPhase.ERROR -> "Gagal disiapkan"
+                        when (routerState.phase) {
+                            RouterPhase.READY -> "9Router siap · selalu online"
+                            RouterPhase.IDLE, RouterPhase.CHECKING -> "Mengecek 9Router..."
+                            RouterPhase.ERROR -> "9Router belum merespons"
                         },
                         style = MaterialTheme.typography.bodyLarge,
-                        color = when (vmState.phase) {
-                            VmPhase.READY -> StudioColors.Lime
-                            VmPhase.ERROR, VmPhase.PAUSED -> MaterialTheme.colorScheme.error
-                            VmPhase.STOPPED -> StudioColors.Muted
+                        color = when (routerState.phase) {
+                            RouterPhase.READY -> StudioColors.Lime
+                            RouterPhase.ERROR -> MaterialTheme.colorScheme.error
                             else -> MaterialTheme.colorScheme.onSurface
                         }
                     )
-                    if (transitional || vmState.phase == VmPhase.PAUSED || vmState.phase == VmPhase.STOPPED || vmState.phase == VmPhase.ERROR) {
-                        if (vmState.detail.isNotBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                vmState.detail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = StudioColors.Muted
-                            )
-                        }
+                    if (routerState.phase == RouterPhase.ERROR && routerState.detail.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            routerState.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StudioColors.Muted
+                        )
                     }
                 }
                 if (transitional) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                } else if (vmState.phase == VmPhase.READY) {
+                } else if (routerState.phase == RouterPhase.READY) {
                     Surface(shape = RoundedCornerShape(999.dp), color = StudioColors.Lime) {
                         Text(
                             "SIAP",
@@ -176,43 +163,13 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (vmState.phase == VmPhase.READY) {
-                    PrimaryButton(
-                        text = "Matikan mesin",
-                        onClick = { showStopDialog = true },
-                        modifier = Modifier.weight(1f)
-                    )
-                } else {
-                    PrimaryButton(
-                        text = "Hidupkan mesin",
-                        onClick = { viewModel.powerOnVm() },
-                        modifier = Modifier.weight(1f),
-                        enabled = !transitional
-                    )
-                }
-                SecondaryButton(
-                    text = "Jalankan anti-idle",
-                    onClick = { viewModel.runKeepalive() },
-                    modifier = Modifier.weight(1f),
-                    enabled = vmState.phase != VmPhase.STOPPING
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Skrip anti-idle mengirim request tiap 60 detik dan berhenti sendiri setelah 30 menit. Setelah itu mesin boleh mati sendiri.",
-                style = MaterialTheme.typography.bodySmall,
-                color = StudioColors.Muted
+            SecondaryButton(
+                text = "Cek ulang 9Router",
+                onClick = { viewModel.retryRouter() },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !transitional
             )
-            if (!keepaliveNotice.isNullOrBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    keepaliveNotice,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = StudioColors.Muted
-                )
-            }
-            if (vmState.phase == VmPhase.ERROR) {
+            if (routerState.phase == RouterPhase.ERROR) {
                 Spacer(Modifier.height(8.dp))
                 SecondaryButton(
                     text = "Buka Pengaturan",
@@ -300,28 +257,6 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
         }
     }
 
-    if (showStopDialog) {
-        AlertDialog(
-            onDismissRequest = { showStopDialog = false },
-            title = { Text("Matikan mesin VM?") },
-            text = { Text("Mesin VM akan dihentikan. Kamu bisa menyalakannya lagi dari tombol Hidupkan mesin.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showStopDialog = false
-                        viewModel.stopVm()
-                    }
-                ) {
-                    Text("Matikan", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showStopDialog = false }) { Text("Batal") }
-            },
-            containerColor = StudioColors.Panel
-        )
-    }
-
     val flow = viewModel.autoFlow
     if (flow != null) {
         AutoProgressDialog(
@@ -346,7 +281,7 @@ private fun AutoProgressDialog(
     val clipboard = LocalClipboardManager.current
     val sendText = buildLinkMessage(flow.arenaLink, linkSuffix)
     val steps = listOf(
-        "Menyiapkan mesin & 9Router",
+        "Mengecek 9Router",
         "Membuat VO (Gemini TTS)",
         "Upload VO + transkrip",
         "Membuat link arena"

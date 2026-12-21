@@ -17,7 +17,7 @@ data class AppSettings(
     val arenaMode: String = "Direct",
     val arenaModel: String = "claude-sonnet-5-5-high",
     val instaboxApiKey: String = "",
-    val instaboxMachineId: String = "m_agrgme5izyurkkq4csjvxb3sye",
+    val instaboxMachineId: String = "",
     val promptDropBase: String = "https://prompt.neuraly.web.id",
     val promptDropSyncKey: String = "",
     val autoPromptDrop: Boolean = false,

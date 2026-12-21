@@ -1,19 +1,14 @@
 package io.infomenarik.studio.data
 
-enum class VmPhase {
+enum class RouterPhase {
     IDLE,
     CHECKING,
-    STARTING,
-    WAITING_ROUTER,
     READY,
-    STOPPING,
-    STOPPED,
-    PAUSED,
     ERROR
 }
 
-data class VmState(
-    val phase: VmPhase = VmPhase.IDLE,
+data class RouterState(
+    val phase: RouterPhase = RouterPhase.IDLE,
     val detail: String = ""
 )
 

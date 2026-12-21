@@ -61,8 +61,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.infomenarik.studio.StudioViewModel
 import io.infomenarik.studio.data.Project
-import io.infomenarik.studio.data.VmPhase
-import io.infomenarik.studio.data.VmState
+import io.infomenarik.studio.data.RouterPhase
+import io.infomenarik.studio.data.RouterState
 import io.infomenarik.studio.net.Http
 import io.infomenarik.studio.util.buildArenaBlock
 import io.infomenarik.studio.util.buildLinkMessage
@@ -141,8 +141,7 @@ fun ProjectScreen(viewModel: StudioViewModel, modifier: Modifier) {
 private fun StepScript(viewModel: StudioViewModel, project: Project) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    val vmState = viewModel.vmState
-    val keepaliveNotice = viewModel.keepaliveNotice
+    val routerState = viewModel.routerState
     var title by rememberSaveable(project.id) { mutableStateOf(project.title) }
     var narration by rememberSaveable(project.id) { mutableStateOf(project.narration) }
     var masterPrompt by rememberSaveable(project.id) { mutableStateOf(project.masterPrompt) }
@@ -161,34 +160,31 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
     }
 
     LaunchedEffect(project.id) {
-        viewModel.startVmIfNeeded()
+        viewModel.checkRouterStatus()
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, project.id) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> viewModel.startVmMonitor()
-                Lifecycle.Event.ON_PAUSE -> viewModel.stopVmMonitor()
+                Lifecycle.Event.ON_RESUME -> viewModel.startRouterMonitor()
+                Lifecycle.Event.ON_PAUSE -> viewModel.stopRouterMonitor()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            viewModel.startVmMonitor()
+            viewModel.startRouterMonitor()
         }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.stopVmMonitor()
+            viewModel.stopRouterMonitor()
         }
     }
 
-    VmStatusCard(
-        state = vmState,
-        keepaliveNotice = keepaliveNotice,
-        onRetry = { viewModel.retryVm() },
-        onOpenSettings = { viewModel.openSettings() },
-        onRunKeepalive = { viewModel.runKeepalive() },
-        onStopVm = { viewModel.stopVm() }
+    RouterStatusCard(
+        state = routerState,
+        onRetry = { viewModel.retryRouter() },
+        onOpenSettings = { viewModel.openSettings() }
     )
     Spacer(Modifier.height(12.dp))
 
@@ -319,52 +315,40 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
 }
 
 @Composable
-private fun VmStatusCard(
-    state: VmState,
-    keepaliveNotice: String?,
+private fun RouterStatusCard(
+    state: RouterState,
     onRetry: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onRunKeepalive: () -> Unit,
-    onStopVm: () -> Unit
+    onOpenSettings: () -> Unit
 ) {
-    var showStopDialog by remember { mutableStateOf(false) }
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             StatusDot(
                 when (state.phase) {
-                    VmPhase.READY -> StudioColors.Lime
-                    VmPhase.ERROR, VmPhase.PAUSED -> MaterialTheme.colorScheme.error
-                    VmPhase.STOPPED -> StudioColors.Muted
+                    RouterPhase.READY -> StudioColors.Lime
+                    RouterPhase.ERROR -> MaterialTheme.colorScheme.error
                     else -> StudioColors.Amber
                 }
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                FieldLabel("Mesin VM (9Router)")
+                FieldLabel("9Router (Altare)")
                 Spacer(Modifier.height(4.dp))
                 Text(
                     when (state.phase) {
-                        VmPhase.READY -> "Aktif · 9Router siap"
-                        VmPhase.IDLE -> "Menyiapkan..."
-                        VmPhase.CHECKING -> "Mengecek mesin..."
-                        VmPhase.STARTING -> "Menyalakan mesin..."
-                        VmPhase.WAITING_ROUTER -> "Menunggu 9Router..."
-                        VmPhase.STOPPING -> "Mematikan mesin..."
-                        VmPhase.STOPPED -> "Mesin VM dimatikan"
-                        VmPhase.PAUSED -> "Mesin VM dijeda (pause)"
-                        VmPhase.ERROR -> "Gagal disiapkan"
+                        RouterPhase.READY -> "Aktif · 9Router siap"
+                        RouterPhase.IDLE, RouterPhase.CHECKING -> "Mengecek 9Router..."
+                        RouterPhase.ERROR -> "9Router belum merespons"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = when (state.phase) {
-                        VmPhase.READY -> StudioColors.Lime
-                        VmPhase.ERROR, VmPhase.PAUSED -> MaterialTheme.colorScheme.error
-                        VmPhase.STOPPED -> StudioColors.Muted
+                        RouterPhase.READY -> StudioColors.Lime
+                        RouterPhase.ERROR -> MaterialTheme.colorScheme.error
                         else -> MaterialTheme.colorScheme.onSurface
                     }
                 )
             }
             when (state.phase) {
-                VmPhase.READY -> {
+                RouterPhase.READY -> {
                     Surface(shape = RoundedCornerShape(999.dp), color = StudioColors.Lime) {
                         Text(
                             "SIAP",
@@ -375,73 +359,19 @@ private fun VmStatusCard(
                         )
                     }
                 }
-                VmPhase.ERROR, VmPhase.STOPPED, VmPhase.PAUSED -> Unit
+                RouterPhase.ERROR -> Unit
                 else -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
             }
         }
-        if (state.phase == VmPhase.CHECKING || state.phase == VmPhase.STARTING ||
-            state.phase == VmPhase.WAITING_ROUTER || state.phase == VmPhase.STOPPING ||
-            state.phase == VmPhase.PAUSED || state.phase == VmPhase.STOPPED
-        ) {
-            if (state.detail.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(state.detail, style = MaterialTheme.typography.bodySmall, color = StudioColors.Muted)
-            }
-        }
-        if (state.phase == VmPhase.ERROR) {
+        if (state.phase == RouterPhase.ERROR) {
             Spacer(Modifier.height(8.dp))
-            WarningBox(listOf(state.detail.ifBlank { "Mesin VM gagal disiapkan." }))
+            WarningBox(listOf(state.detail.ifBlank { "9Router belum merespons." }))
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SecondaryButton("Coba lagi", onRetry, Modifier.weight(1f))
                 SecondaryButton("Buka Pengaturan", onOpenSettings, Modifier.weight(1f))
             }
         }
-        Spacer(Modifier.height(10.dp))
-        SecondaryButton(
-            text = if (state.phase == VmPhase.STOPPED || state.phase == VmPhase.PAUSED || state.phase == VmPhase.ERROR) {
-                "Hidupkan VM + skrip anti-idle"
-            } else {
-                "Jalankan skrip anti-idle"
-            },
-            onClick = onRunKeepalive,
-            modifier = Modifier.fillMaxWidth()
-        )
-        if (!keepaliveNotice.isNullOrBlank()) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                keepaliveNotice,
-                style = MaterialTheme.typography.bodySmall,
-                color = StudioColors.Muted
-            )
-        }
-        if (state.phase == VmPhase.READY) {
-            Spacer(Modifier.height(2.dp))
-            TextButton(onClick = { showStopDialog = true }) {
-                Text("Matikan mesin VM", color = MaterialTheme.colorScheme.error)
-            }
-        }
-    }
-    if (showStopDialog) {
-        AlertDialog(
-            onDismissRequest = { showStopDialog = false },
-            title = { Text("Matikan mesin VM?") },
-            text = { Text("Mesin VM akan dihentikan. Kamu bisa menyalakannya lagi dari tahap Naskah saat diperlukan.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showStopDialog = false
-                        onStopVm()
-                    }
-                ) {
-                    Text("Matikan", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showStopDialog = false }) { Text("Batal") }
-            },
-            containerColor = StudioColors.Panel
-        )
     }
 }
 

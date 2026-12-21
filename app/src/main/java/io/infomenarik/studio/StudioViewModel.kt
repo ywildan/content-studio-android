@@ -15,14 +15,10 @@ import io.infomenarik.studio.data.Project
 import io.infomenarik.studio.data.ProjectStore
 import io.infomenarik.studio.data.SettingsStore
 import io.infomenarik.studio.data.StorageInfo
-import io.infomenarik.studio.data.VmPhase
-import io.infomenarik.studio.data.VmState
+import io.infomenarik.studio.data.RouterPhase
+import io.infomenarik.studio.data.RouterState
 import io.infomenarik.studio.net.GetSharedClient
 import io.infomenarik.studio.net.Http
-import io.infomenarik.studio.net.InstaboxClient
-import io.infomenarik.studio.net.InstaboxException
-import io.infomenarik.studio.net.MachineInfo
-import io.infomenarik.studio.net.OperationInfo
 import io.infomenarik.studio.net.PromptDropClient
 import io.infomenarik.studio.net.PromptDropEntry
 import io.infomenarik.studio.net.TelegramClient
@@ -98,10 +94,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     var telegramTestResult by mutableStateOf<String?>(null)
         private set
 
-    var vmState by mutableStateOf(VmState())
-        private set
-
-    var keepaliveNotice by mutableStateOf<String?>(null)
+    var routerState by mutableStateOf(RouterState())
         private set
 
     var arenaLinkBusy by mutableStateOf(false)
@@ -132,13 +125,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         .callTimeout(10, TimeUnit.SECONDS)
         .build()
 
-    private var vmJob: Job? = null
-    private var vmRefreshJob: Job? = null
-    private var vmMonitorJob: Job? = null
-    private var vmPollClient: InstaboxClient? = null
-    private var vmPollKey: String = ""
-    private var pendingStage: Int? = null
-    private var pendingKeepalive = false
+    private var routerCheckJob: Job? = null
+    private var routerMonitorJob: Job? = null
 
     private var saveJob: Job? = null
 
@@ -384,18 +372,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (previous.uiMode != normalized.uiMode) {
             autoFlow = null
         }
-        if (previous.instaboxApiKey != normalized.instaboxApiKey ||
-            previous.instaboxMachineId != normalized.instaboxMachineId ||
-            previous.routerBase != normalized.routerBase
-        ) {
-            vmJob?.cancel()
-            vmJob = null
-            vmRefreshJob?.cancel()
-            vmRefreshJob = null
-            pendingStage = null
-            pendingKeepalive = false
-            keepaliveNotice = null
-            vmState = VmState()
+        if (previous.routerBase != normalized.routerBase) {
+            routerCheckJob?.cancel()
+            routerCheckJob = null
+            routerState = RouterState()
+            checkRouterStatus()
         }
     }
 
@@ -453,93 +434,42 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun startVmIfNeeded() {
-        if (vmJob?.isActive == true) return
-        if (vmState.phase == VmPhase.READY) {
-            refreshVmStatus()
+    /** Cek kesehatan 9Router (selalu online di Altare); tidak ada mesin yang dibangunkan. */
+    fun checkRouterStatus() {
+        if (routerCheckJob?.isActive == true) return
+        val base = Http.normalizeBase(settings.routerBase)
+        if (base.isBlank()) {
+            routerState = RouterState(RouterPhase.ERROR, "URL 9Router belum diisi. Buka Pengaturan.")
             return
         }
-        launchVmPrepare(null)
+        if (routerState.phase != RouterPhase.READY) {
+            routerState = RouterState(RouterPhase.CHECKING, "Mengecek 9Router...")
+        }
+        routerCheckJob = viewModelScope.launch {
+            routerState = if (routerHealthy(base)) {
+                RouterState(RouterPhase.READY, "9Router siap.")
+            } else {
+                RouterState(
+                    RouterPhase.ERROR,
+                    "9Router belum merespons di $base. Cek koneksi internet lalu coba lagi."
+                )
+            }
+        }
     }
 
-    fun startVmMonitor() {
-        if (vmMonitorJob?.isActive == true) return
-        vmMonitorJob = viewModelScope.launch {
+    fun startRouterMonitor() {
+        if (routerMonitorJob?.isActive == true) return
+        routerMonitorJob = viewModelScope.launch {
             while (true) {
-                refreshVmStatus()
-                delay(10_000)
+                checkRouterStatus()
+                delay(15_000)
             }
         }
     }
 
-    fun stopVmMonitor() {
-        vmMonitorJob?.cancel()
-        vmMonitorJob = null
-    }
-
-    fun refreshVmStatus() {
-        if (vmJob?.isActive == true) return
-        if (vmRefreshJob?.isActive == true) return
-        val cfg = settings
-        val apiKey = cfg.instaboxApiKey.trim()
-        val machineId = cfg.instaboxMachineId.trim()
-        if (apiKey.isBlank() || machineId.isBlank()) return
-        val client = vmPollClient?.takeIf { vmPollKey == apiKey }
-            ?: InstaboxClient(apiKey).also {
-                vmPollClient = it
-                vmPollKey = apiKey
-            }
-        vmRefreshJob = viewModelScope.launch {
-            val machine = try {
-                client.getMachine(machineId)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                return@launch
-            }
-            if (vmJob?.isActive == true) return@launch
-            when (machine.state) {
-                "running" -> {
-                    if (vmState.phase == VmPhase.PAUSED || vmState.phase == VmPhase.STOPPED ||
-                        vmState.phase == VmPhase.IDLE || vmState.phase == VmPhase.STARTING
-                    ) {
-                        launchVmPrepare(null)
-                    }
-                }
-                "suspended", "suspending" -> {
-                    if (vmState.phase != VmPhase.PAUSED && vmState.phase != VmPhase.ERROR) {
-                        vmState = VmState(
-                            VmPhase.PAUSED,
-                            "Mesin VM dijeda (pause). Tekan \"Hidupkan VM + skrip anti-idle\" untuk melanjutkan."
-                        )
-                    }
-                }
-                "stopped", "stopping" -> {
-                    if (vmState.phase != VmPhase.STOPPED && vmState.phase != VmPhase.ERROR) {
-                        vmState = VmState(
-                            VmPhase.STOPPED,
-                            "Mesin VM mati. Tekan \"Hidupkan VM + skrip anti-idle\" untuk menyalakan."
-                        )
-                    }
-                }
-                "error", "deleted" -> {
-                    val detail = "Mesin VM dalam state ${machine.state}. Cek dashboard Instabox."
-                    if (vmState.phase != VmPhase.ERROR || vmState.detail != detail) {
-                        vmState = VmState(VmPhase.ERROR, detail)
-                    }
-                }
-                "starting", "resuming", "creating" -> {
-                    if (vmState.phase == VmPhase.READY || vmState.phase == VmPhase.PAUSED || vmState.phase == VmPhase.STOPPED) {
-                        vmState = VmState(VmPhase.STARTING, "Mesin VM sedang dinyalakan...")
-                    }
-                }
-                else -> {
-                    if (vmState.phase == VmPhase.READY) {
-                        vmState = VmState(VmPhase.PAUSED, "Mesin VM dalam kondisi ${machine.state}.")
-                    }
-                }
-            }
-        }
+    fun stopRouterMonitor() {
+        routerMonitorJob?.cancel()
+        routerMonitorJob = null
     }
 
     fun startAutoSync() {
@@ -646,7 +576,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         projectId = project.id,
                         title = project.title,
                         step = 1,
-                        label = "Menyiapkan VM & 9Router",
+                        label = "Mengecek 9Router",
                         running = true
                     )
                     autoNotice = "Auto: memproses \"${project.title}\"..."
@@ -708,12 +638,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             notify("Auto: project \"${project.title}\" dibuat, tapi API key 9Router belum diisi.")
             return
         }
-        autoNotice = "Auto: menyiapkan VM/9Router untuk \"${project.title}\"..."
-        if (!ensureVmReadyForAuto()) {
-            val message = "VM/9Router belum siap. Cek Pengaturan/Instabox lalu coba lagi."
+        autoNotice = "Auto: mengecek 9Router untuk \"${project.title}\"..."
+        if (!ensureRouterReady()) {
+            val message = "9Router belum merespons. Cek koneksi/Pengaturan lalu coba lagi."
             finishAutoFlow(projectId, error = message)
-            autoNotice = "Auto: VM/9Router belum siap untuk \"${project.title}\". Buka project untuk coba lagi."
-            notify("Auto: \"${project.title}\" dibuat, tapi VM/9Router belum siap.")
+            autoNotice = "Auto: 9Router belum merespons untuk \"${project.title}\". Buka project untuk coba lagi."
+            notify("Auto: \"${project.title}\" dibuat, tapi 9Router belum merespons.")
             return
         }
 
@@ -875,123 +805,42 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (current?.id == updated.id) current = updated
     }
 
-    private suspend fun ensureVmReadyForAuto(): Boolean {
-        val cfg = settings
-        val base = Http.normalizeBase(cfg.routerBase)
-        if (base.isBlank()) return false
-        if (routerHealthy(base)) return true
-        if (cfg.instaboxApiKey.isBlank() || cfg.instaboxMachineId.isBlank()) return false
-        if (vmJob?.isActive != true) launchVmPrepare(null)
-        val deadline = System.currentTimeMillis() + 9 * 60_000
-        while (System.currentTimeMillis() < deadline) {
-            if (routerHealthy(base) && vmState.phase == VmPhase.READY) return true
-            if (vmJob?.isActive != true) return routerHealthy(base)
-            delay(1500)
+    /** Gerbang VO/auto: cukup cek kesehatan 9Router, coba beberapa kali. */
+    private suspend fun ensureRouterReady(): Boolean {
+        val base = Http.normalizeBase(settings.routerBase)
+        if (base.isBlank()) {
+            routerState = RouterState(RouterPhase.ERROR, "URL 9Router belum diisi. Buka Pengaturan.")
+            return false
         }
-        return routerHealthy(base)
+        if (routerState.phase != RouterPhase.READY) {
+            routerState = RouterState(RouterPhase.CHECKING, "Mengecek 9Router...")
+        }
+        repeat(3) { attempt ->
+            if (routerHealthy(base)) {
+                routerState = RouterState(RouterPhase.READY, "9Router siap.")
+                return true
+            }
+            if (attempt < 2) delay(2_000)
+        }
+        routerState = RouterState(
+            RouterPhase.ERROR,
+            "9Router belum merespons di $base. Cek koneksi internet lalu coba lagi."
+        )
+        return false
     }
 
     fun nextFromScript() {
-        if (vmState.phase == VmPhase.STOPPING) {
-            notify("Mesin sedang dimatikan. Tunggu sebentar.")
-            return
-        }
-        if (vmJob?.isActive == true) {
-            pendingStage = 2
-            return
-        }
-        pendingStage = 2
-        launchVmPrepare(2)
-    }
-
-    fun retryVm() {
-        if (vmJob?.isActive == true) return
-        launchVmPrepare(pendingStage)
-    }
-
-    fun runKeepalive() {
-        if (vmState.phase == VmPhase.STOPPING) {
-            notify("Mesin sedang dimatikan. Tunggu sebentar.")
-            return
-        }
-        if (vmJob?.isActive == true) {
-            pendingKeepalive = true
-            keepaliveNotice = "Skrip anti-idle akan dijalankan setelah mesin siap..."
-            return
-        }
-        pendingKeepalive = true
-        keepaliveNotice = "Menyiapkan mesin dan skrip anti-idle..."
-        launchVmPrepare(null)
-    }
-
-    fun powerOnVm() {
-        if (vmState.phase == VmPhase.STOPPING) {
-            notify("Mesin sedang dimatikan. Tunggu sebentar.")
-            return
-        }
-        if (vmJob?.isActive == true) return
-        pendingStage = null
-        pendingKeepalive = false
-        keepaliveNotice = null
-        launchVmPrepare(null, runKeepaliveAfter = false)
-    }
-
-    fun stopVm() {
-        if (vmState.phase == VmPhase.STOPPING || vmState.phase == VmPhase.STOPPED) return
-        val cfg = settings
-        if (cfg.instaboxApiKey.isBlank()) {
-            vmState = VmState(VmPhase.ERROR, "API key Instabox belum diisi. Buka Pengaturan untuk mengisinya.")
-            return
-        }
-        if (cfg.instaboxMachineId.isBlank()) {
-            vmState = VmState(VmPhase.ERROR, "Machine ID Instabox belum diisi. Buka Pengaturan.")
-            return
-        }
-        vmJob?.cancel()
-        vmJob = null
-        pendingStage = null
-        pendingKeepalive = false
-        keepaliveNotice = null
-        val apiKey = cfg.instaboxApiKey
-        val machineId = cfg.instaboxMachineId
-        vmJob = viewModelScope.launch {
-            try {
-                val client = InstaboxClient(apiKey)
-                vmState = VmState(VmPhase.STOPPING, "Mengecek status mesin VM...")
-                var machine = client.getMachine(machineId)
-                var guard = 0
-                while (machine.state !in listOf("running", "suspended", "stopped") && guard < 60) {
-                    vmState = VmState(VmPhase.STOPPING, "Menunggu operasi mesin selesai...")
-                    delay(1500)
-                    machine = client.getMachine(machineId)
-                    guard++
-                }
-                if (machine.state == "stopped") {
-                    vmState = VmState(VmPhase.STOPPED, "Mesin VM sudah mati.")
-                    return@launch
-                }
-                if (machine.state == "suspended") {
-                    vmState = VmState(VmPhase.STOPPING, "Melanjutkan mesin untuk dimatikan...")
-                    val resumeOp = client.resumeMachine(machineId)
-                    followOperation(client, resumeOp) { detail -> vmState = VmState(VmPhase.STOPPING, detail) }
-                    waitMachineRunning(client, machineId) { detail -> vmState = VmState(VmPhase.STOPPING, detail) }
-                }
-                val current = client.getMachine(machineId)
-                if (current.state != "running") {
-                    throw IllegalStateException("Mesin VM tidak bisa dimatikan dari state ${current.state}.")
-                }
-                vmState = VmState(VmPhase.STOPPING, "Mematikan mesin VM...")
-                val stopOp = client.stopMachine(machineId)
-                followOperation(client, stopOp) { detail -> vmState = VmState(VmPhase.STOPPING, detail) }
-                waitMachineStopped(client, machineId) { detail -> vmState = VmState(VmPhase.STOPPING, detail) }
-                vmState = VmState(VmPhase.STOPPED, "Mesin VM dimatikan.")
-                notify("Mesin VM dimatikan.")
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                vmState = VmState(VmPhase.ERROR, friendlyVmError(error))
+        viewModelScope.launch {
+            if (ensureRouterReady()) {
+                setStage(2)
+            } else {
+                notify("9Router belum merespons. Cek koneksi lalu coba lagi.")
             }
         }
+    }
+
+    fun retryRouter() {
+        checkRouterStatus()
     }
 
     private suspend fun uploadArenaBlock(project: Project): String {
@@ -1065,186 +914,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun launchVmPrepare(advanceToStage: Int?, runKeepaliveAfter: Boolean = true) {
-        val cfg = settings
-        if (cfg.instaboxApiKey.isBlank()) {
-            pendingStage = null
-            pendingKeepalive = false
-            keepaliveNotice = null
-            vmState = VmState(VmPhase.ERROR, "API key Instabox belum diisi. Buka Pengaturan untuk mengisinya.")
-            return
-        }
-        if (cfg.instaboxMachineId.isBlank()) {
-            pendingStage = null
-            pendingKeepalive = false
-            keepaliveNotice = null
-            vmState = VmState(VmPhase.ERROR, "Machine ID Instabox belum diisi. Buka Pengaturan.")
-            return
-        }
-        if (advanceToStage != null) pendingStage = advanceToStage
-        val apiKey = cfg.instaboxApiKey
-        val machineId = cfg.instaboxMachineId
-        val routerBase = cfg.routerBase
-        vmJob = viewModelScope.launch {
-            try {
-                val client = InstaboxClient(apiKey)
-                vmState = VmState(VmPhase.CHECKING, "Mengecek status mesin VM...")
-                var startedFresh = false
-                val machine = client.getMachine(machineId)
-                when (machine.state) {
-                    "running" -> vmState = VmState(VmPhase.CHECKING, "Mesin VM sudah aktif. Mengecek 9Router...")
-                    "stopped" -> {
-                        startedFresh = true
-                        vmState = VmState(VmPhase.STARTING, "Menyalakan mesin VM...")
-                        val op = client.startMachine(machineId)
-                        followOperation(client, op) { detail -> vmState = VmState(VmPhase.STARTING, detail) }
-                    }
-                    "suspended" -> {
-                        vmState = VmState(VmPhase.STARTING, "Melanjutkan mesin VM...")
-                        val op = client.resumeMachine(machineId)
-                        followOperation(client, op) { detail -> vmState = VmState(VmPhase.STARTING, detail) }
-                    }
-                    "starting", "resuming", "creating", "stopping", "suspending" -> {
-                        vmState = VmState(VmPhase.STARTING, "Menunggu mesin VM...")
-                    }
-                    "error", "deleted" -> {
-                        throw IllegalStateException("Mesin VM dalam state ${machine.state}. Cek dashboard Instabox.")
-                    }
-                    else -> vmState = VmState(VmPhase.STARTING, "Menunggu mesin VM (${machine.state})...")
-                }
-                waitMachineRunning(client, machineId) { detail -> vmState = VmState(VmPhase.STARTING, detail) }
-                if (!startedFresh) {
-                    val base = Http.normalizeBase(routerBase)
-                    if (base.isBlank()) throw IllegalStateException("URL 9Router belum diisi. Buka Pengaturan.")
-                    vmState = VmState(VmPhase.WAITING_ROUTER, "Mengecek tunnel 9Router...")
-                    if (!quickRouterHealthy(base, 12_000)) {
-                        vmState = VmState(VmPhase.STARTING, "Tunnel 9Router basi; me-restart 9Router...")
-                        runCatching {
-                            client.execCommand(
-                                machineId,
-                                "sudo systemctl restart --no-block 9router",
-                                30
-                            )
-                        }
-                    }
-                }
-                vmState = VmState(VmPhase.WAITING_ROUTER, "Mesin VM aktif. Menunggu 9Router siap...")
-                waitRouterHealth(routerBase) { detail -> vmState = VmState(VmPhase.WAITING_ROUTER, detail) }
-                vmState = VmState(VmPhase.READY, "Mesin VM aktif dan 9Router siap.")
-                val requestedKeepalive = pendingKeepalive
-                val shouldRunKeepalive = runKeepaliveAfter || pendingKeepalive
-                pendingKeepalive = false
-                if (shouldRunKeepalive) {
-                    keepaliveNotice = "Menjalankan skrip anti-idle (30 menit)..."
-                    val result = runCatching {
-                        client.execCommand(machineId, "sudo systemctl restart 9router-keepalive", 45)
-                    }
-                    val exec = result.getOrNull()
-                    if (exec == null) {
-                        keepaliveNotice = "Gagal menjalankan skrip anti-idle: " +
-                            friendlyVmError(result.exceptionOrNull() ?: Exception("tidak diketahui"))
-                    } else if (exec.exitCode != 0) {
-                        val detail = exec.stderr.ifBlank { exec.stdout }.trim().take(160)
-                        keepaliveNotice = "Gagal menjalankan skrip anti-idle (exit ${exec.exitCode})" +
-                            if (detail.isNotBlank()) ": $detail" else ""
-                    } else {
-                        keepaliveNotice = "Skrip anti-idle aktif (berhenti otomatis setelah 30 menit)."
-                        if (requestedKeepalive) notify("Skrip anti-idle dijalankan (30 menit).")
-                    }
-                }
-                pendingKeepalive = false
-                val target = pendingStage
-                pendingStage = null
-                if (target != null && current?.stage == 1) {
-                    setStage(target)
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                pendingStage = null
-                pendingKeepalive = false
-                keepaliveNotice = null
-                vmState = VmState(VmPhase.ERROR, friendlyVmError(error))
-            }
-        }
-    }
-
-    private suspend fun followOperation(
-        client: InstaboxClient,
-        initial: OperationInfo,
-        onProgress: (String) -> Unit
-    ) {
-        var op = initial
-        val deadline = System.currentTimeMillis() + 4 * 60_000
-        while (!op.done) {
-            if (System.currentTimeMillis() >= deadline) {
-                throw IllegalStateException("Operasi mesin VM belum selesai setelah 4 menit.")
-            }
-            onProgress(
-                when (op.state) {
-                    "queued" -> "Menunggu antrean mesin VM..."
-                    "running" -> if (op.phase.isNotBlank()) "Menyiapkan mesin VM (${op.phase})..." else "Menyiapkan mesin VM..."
-                    else -> "Memproses mesin VM..."
-                }
-            )
-            delay(1500)
-            if (op.id.isBlank()) break
-            op = client.getOperation(op.id)
-        }
-        if (op.failed) {
-            throw IllegalStateException(friendlyOperationError(op) ?: "Operasi mesin VM gagal.")
-        }
-    }
-
-    private suspend fun waitMachineRunning(
-        client: InstaboxClient,
-        machineId: String,
-        onProgress: (String) -> Unit
-    ): MachineInfo {
-        val deadline = System.currentTimeMillis() + 4 * 60_000
-        while (System.currentTimeMillis() < deadline) {
-            val machine = client.getMachine(machineId)
-            when (machine.state) {
-                "running" -> {
-                    if (machine.runtimeReady) return machine
-                    onProgress("Mesin VM aktif, menunggu runtime siap...")
-                }
-                "suspended" -> {
-                    onProgress("Mesin VM suspended, mencoba resume...")
-                    val op = client.resumeMachine(machineId)
-                    followOperation(client, op, onProgress)
-                }
-                "stopped" -> {
-                    onProgress("Mesin VM berhenti, mencoba nyalakan...")
-                    val op = client.startMachine(machineId)
-                    followOperation(client, op, onProgress)
-                }
-                "error", "deleted" -> throw IllegalStateException("Mesin VM dalam state ${machine.state}.")
-                else -> onProgress("Menunggu mesin VM (${machine.state})...")
-            }
-            delay(2000)
-        }
-        throw IllegalStateException("Mesin VM belum siap setelah 4 menit.")
-    }
-
-    private suspend fun waitRouterHealth(routerBase: String, onProgress: (String) -> Unit) {
-        val base = Http.normalizeBase(routerBase)
-        if (base.isBlank()) throw IllegalStateException("URL 9Router belum diisi. Buka Pengaturan.")
-        val started = System.currentTimeMillis()
-        val deadline = started + 5 * 60_000
-        var lastReport = -1
-        while (System.currentTimeMillis() < deadline) {
-            if (routerHealthy(base)) return
-            val elapsed = ((System.currentTimeMillis() - started) / 1000).toInt()
-            if (elapsed / 5 != lastReport) {
-                lastReport = elapsed / 5
-                onProgress("Menunggu 9Router siap... (${elapsed}s)")
-            }
-            delay(3000)
-        }
-        throw IllegalStateException("Mesin VM aktif, tapi 9Router belum merespons di $base setelah 5 menit.")
-    }
-
     private suspend fun routerHealthy(base: String): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val request = Request.Builder().url("$base/api/health").get().build()
@@ -1253,58 +922,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 response.isSuccessful && body.contains("\"ok\":true")
             }
         }.getOrDefault(false)
-    }
-
-    private suspend fun quickRouterHealthy(base: String, timeoutMs: Long): Boolean {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (true) {
-            if (routerHealthy(base)) return true
-            if (System.currentTimeMillis() >= deadline) return false
-            delay(2000)
-        }
-    }
-
-    private suspend fun waitMachineStopped(
-        client: InstaboxClient,
-        machineId: String,
-        onProgress: (String) -> Unit
-    ): MachineInfo {
-        val deadline = System.currentTimeMillis() + 4 * 60_000
-        while (System.currentTimeMillis() < deadline) {
-            val machine = client.getMachine(machineId)
-            when (machine.state) {
-                "stopped" -> return machine
-                "stopping" -> onProgress("Mematikan mesin VM...")
-                "running" -> onProgress("Menunggu mesin berhenti...")
-                "error", "deleted" -> throw IllegalStateException("Mesin VM dalam state ${machine.state}.")
-                else -> onProgress("Menunggu mesin berhenti (${machine.state})...")
-            }
-            delay(1500)
-        }
-        throw IllegalStateException("Mesin VM belum berhenti setelah 4 menit.")
-    }
-
-    private fun friendlyOperationError(op: OperationInfo): String? {
-        val message = op.errorMessage?.ifBlank { null }
-        if (!message.isNullOrBlank()) return message
-        return op.errorCode?.let { code ->
-            when (code) {
-                "no_capacity" -> "Tidak ada kapasitas mesin sekarang. Coba lagi nanti."
-                "host_unavailable" -> "Host mesin tidak tersedia. Coba lagi nanti."
-                "quota_exceeded" -> "Kuota Instabox tercapai."
-                "host_oom" -> "Mesin VM kehabisan memori saat start."
-                "vmm_crashed" -> "VM crash saat start. Coba lagi."
-                else -> "Operasi mesin VM gagal ($code)."
-            }
-        }
-    }
-
-    private fun friendlyVmError(error: Throwable): String = when (error) {
-        is InstaboxException -> error.message ?: "Gagal menyiapkan mesin VM."
-        is UnknownHostException -> "Tidak ada koneksi internet / host tidak ditemukan."
-        is SocketTimeoutException -> "Koneksi ke Instabox/9Router timeout. Coba lagi."
-        is IOException -> "Gagal konek: ${error.message ?: "jaringan bermasalah"}"
-        else -> error.message ?: "Gagal menyiapkan mesin VM."
     }
 
     fun synthesize() {
