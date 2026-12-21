@@ -88,7 +88,7 @@ object ArenaAutoSession {
 
 class ArenaAutoClickService : AccessibilityService() {
 
-    private enum class Step { WAIT_COMPOSER, OPEN_MODEL, SELECT_CODE_MODE, PICK_MODEL, FILL, SEND }
+    private enum class Step { WAIT_COMPOSER, OPEN_MODEL, SELECT_CODE_MODE, DESELECT_ALL, SEARCH_MODEL, PICK_MODEL, FILL, SEND }
 
     private var step = Step.WAIT_COMPOSER
     private var stepDeadline = 0L
@@ -108,6 +108,15 @@ class ArenaAutoClickService : AccessibilityService() {
     private var sendTapAt = 0L
     private var pickTapAttempt = 0
     private var keyboardBackAt = 0L
+    // Anti-deselect: picker arena multi-select, tap baris model kedua kali
+    // membatalkan pilihan. Sekali model di-tap, jangan tap lagi dan jangan
+    // buka sheet lagi hanya karena chip tidak terbaca.
+    private var modelTapped = false
+    private var modelTappedAt = 0L
+    private var modelTapCount = 0
+    private var deselectTappedAt = 0L
+    private var searchFilledAt = 0L
+    private var sheetCloseBackAt = 0L
 
     // Bounds target terakhir per kunci langkah, untuk memastikan sheet/tab
     // sudah berhenti bergerak (animasi naik) sebelum di-tap.
@@ -187,6 +196,12 @@ class ArenaAutoClickService : AccessibilityService() {
             sendTapAt = 0L
             pickTapAttempt = 0
             keyboardBackAt = 0L
+            modelTapped = false
+            modelTappedAt = 0L
+            modelTapCount = 0
+            deselectTappedAt = 0L
+            searchFilledAt = 0L
+            sheetCloseBackAt = 0L
             stableBounds.clear()
         }
         if (gestureInFlight && now - gestureStartedAt > GESTURE_STUCK_MS) {
@@ -211,8 +226,8 @@ class ArenaAutoClickService : AccessibilityService() {
                 when {
                     isSheetOpen(nodes) ->
                         goto(Step.SELECT_CODE_MODE, "Sheet model terbuka. Memilih mode code (</>) dulu...")
-                    findComposer(nodes) != null && modelAlreadySelected(nodes) ->
-                        goto(Step.FILL, "Model sudah sesuai. Mengisi prompt...")
+                    findComposer(nodes) != null && ArenaAutoSession.model.isBlank() ->
+                        goto(Step.FILL, "Mengisi prompt...")
                     findComposer(nodes) != null ->
                         goto(Step.OPEN_MODEL, "Composer ketemu. Membuka pemilih model...")
                     else ->
@@ -220,6 +235,12 @@ class ArenaAutoClickService : AccessibilityService() {
                 }
             }
             Step.OPEN_MODEL -> {
+                if (modelTapped && !isSheetOpen(nodes)) {
+                    // Model sudah di-tap sekali; sheet tertutup = anggap
+                    // terpilih. Jangan buka lagi (tap ulang = deselect).
+                    goto(Step.FILL, "Model terpilih. Mengisi prompt...")
+                    return
+                }
                 if (isSheetOpen(nodes)) {
                     goto(Step.SELECT_CODE_MODE, "Sheet model terbuka. Memilih mode code (</>) dulu...")
                     return
@@ -236,7 +257,7 @@ class ArenaAutoClickService : AccessibilityService() {
             Step.SELECT_CODE_MODE -> {
                 when {
                     isCodeModeSheet(nodes) ->
-                        goto(Step.PICK_MODEL, "Mode code aktif. Memilih model dari daftar...")
+                        goto(Step.DESELECT_ALL, "Mode code aktif. Memastikan hanya model tujuan yang terpilih...")
                     !isSheetOpen(nodes) && findComposer(nodes) != null ->
                         goto(Step.OPEN_MODEL, "Sheet model tertutup, membuka lagi...")
                     else -> {
@@ -249,52 +270,133 @@ class ArenaAutoClickService : AccessibilityService() {
                     }
                 }
             }
-            Step.PICK_MODEL -> {
-                // Search sengaja dilewati: mengisi kotak search memunculkan
-                // keyboard (sheet bergeser) dan baris model tidak terdeteksi
-                // di perangkat nyata. Di daftar Top Code Models model tujuan
-                // sudah terlihat, jadi langsung tap barisnya.
-                if (!isCodeModeSheet(nodes) && isTextModeSheet(nodes)) {
+            Step.DESELECT_ALL -> {
+                // Picker arena multi-select: model bawaan (mis. Max) tetap
+                // terpilih saat model tujuan ditambah. Tap "Deselect all"
+                // SEKALI agar hasil akhir hanya model tujuan. Bila tombol
+                // tidak ketemu, lanjut saja ke search.
+                if (!isSheetOpen(nodes) && findComposer(nodes) != null) {
+                    goto(Step.OPEN_MODEL, "Sheet model tertutup, membuka lagi...")
+                    return
+                }
+                if (isTextModeSheet(nodes) && !isCodeModeSheet(nodes)) {
+                    goto(Step.SELECT_CODE_MODE, "Masih mode teks. Memilih mode code (</>) dulu...")
+                    return
+                }
+                val deselect = findDeselectAll(nodes)
+                when {
+                    deselectTappedAt > 0L && now - deselectTappedAt >= DESELECT_SETTLE_MS ->
+                        goto(Step.SEARCH_MODEL, "Pilihan lain dibersihkan. Mencari model...")
+                    deselect != null && deselectTappedAt == 0L -> {
+                        if (tapNode(deselect, "deselect-all", now)) {
+                            deselectTappedAt = now
+                            ArenaAutoSession.setStatus(
+                                this, "Deselect all di-tap agar hanya model tujuan terpilih..."
+                            )
+                        }
+                    }
+                    deselect == null && now - stepStartedAt >= DESELECT_WAIT_MS ->
+                        goto(Step.SEARCH_MODEL, "Mencari model...")
+                }
+            }
+            Step.SEARCH_MODEL -> {
+                // Alur search: isi nama model, baris hasil pertama adalah
+                // model tujuan. Keyboard yang muncul itu wajar; koordinat
+                // baris dihitung dari heading yang terlihat. Bila search
+                // atau baris gagal terdeteksi, fallback tap dari daftar.
+                if (modelTapped) {
+                    goto(Step.PICK_MODEL, "Model sudah di-tap. Menutup sheet...")
+                    return
+                }
+                if (!isSheetOpen(nodes) && findComposer(nodes) != null) {
+                    goto(Step.OPEN_MODEL, "Sheet model tertutup, membuka lagi...")
+                    return
+                }
+                if (isTextModeSheet(nodes) && !isCodeModeSheet(nodes)) {
                     goto(Step.SELECT_CODE_MODE, "Masih mode teks. Memilih mode code (</>) dulu...")
                     return
                 }
                 val row = findModelRow(nodes)
+                val search = findSearchField(nodes)
                 when {
-                    !isSheetOpen(nodes) && findComposer(nodes) != null -> {
-                        // Postcondition: sheet tertutup. Pastikan chip mode
-                        // code + model benar-benar terpilih sebelum mengisi.
-                        if (modelAlreadySelected(nodes)) {
-                            goto(Step.FILL, "Model terpilih. Mengisi prompt...")
-                        } else {
-                            goto(Step.OPEN_MODEL, "Sheet tertutup tapi model belum sesuai, membuka lagi...")
-                        }
-                    }
-                    row != null && pickTapAttempt % 2 == 0 -> {
-                        if (tapNode(row, "model-row", now)) {
-                            pickTapAttempt++
+                    searchFilledAt > 0L && row != null ->
+                        goto(Step.PICK_MODEL, "Model ketemu di hasil search. Memilihnya...")
+                    searchFilledAt > 0L && now - searchFilledAt >= SEARCH_ROW_WAIT_MS ->
+                        goto(Step.PICK_MODEL, "Baris hasil search tidak terdeteksi, memilih dari posisi baris pertama...")
+                    searchFilledAt == 0L && search != null -> {
+                        if (setNodeText(search, ArenaAutoSession.model)) {
+                            searchFilledAt = now
                             ArenaAutoSession.setStatus(
-                                this, "Baris model di-tap. Menunggu sheet tertutup..."
+                                this, "Search model diisi. Menunggu baris model muncul..."
                             )
+                        } else if (now - stepStartedAt >= SEARCH_WAIT_MS) {
+                            goto(Step.PICK_MODEL, "Search tidak bisa diisi, memilih model dari daftar...")
                         }
                     }
-                    isCodeModeSheet(nodes) -> {
-                        // Fallback koordinat baris model di daftar code
-                        // (baris kedua setelah Max). Bergantian dengan tap
-                        // node baris dan beberapa offset vertikal.
-                        if (tapModelRowCoordinate(nodes, now)) {
-                            pickTapAttempt++
-                            ArenaAutoSession.setStatus(
-                                this, "Baris model di-tap (koordinat). Menunggu sheet tertutup..."
-                            )
-                        }
+                    search == null && now - stepStartedAt >= SEARCH_WAIT_MS ->
+                        goto(Step.PICK_MODEL, "Kotak search tidak terdeteksi, memilih model dari daftar...")
+                }
+            }
+            Step.PICK_MODEL -> {
+                if (isTextModeSheet(nodes) && !isCodeModeSheet(nodes) && !modelTapped) {
+                    goto(Step.SELECT_CODE_MODE, "Masih mode teks. Memilih mode code (</>) dulu...")
+                    return
+                }
+                if (!isSheetOpen(nodes) && findComposer(nodes) != null) {
+                    // Sheet tertutup setelah tap = anggap terpilih, walau
+                    // chip tidak terbaca. Membuka lagi berisiko tap ulang
+                    // yang men-deselect model.
+                    goto(Step.FILL, "Model terpilih. Mengisi prompt...")
+                    return
+                }
+                if (modelTapped) {
+                    // Sheet multi-select biasanya tetap terbuka setelah
+                    // memilih; tutup sendiri dengan BACK (BACK pertama bisa
+                    // hanya menutup keyboard dari search).
+                    val row = findModelRow(nodes)
+                    val provenUnselected = row != null && rowExplicitlyUnselected(row) &&
+                        now - modelTappedAt >= MODEL_RETRY_WAIT_MS && modelTapCount < 2
+                    if (provenUnselected) {
+                        modelTapped = false
+                        ArenaAutoSession.setStatus(
+                            this, "Model terbukti belum terpilih, mencoba tap sekali lagi..."
+                        )
+                        return
                     }
+                    if (now - modelTappedAt >= MODEL_SETTLE_MS &&
+                        now - sheetCloseBackAt >= SHEET_CLOSE_BACK_COOLDOWN_MS
+                    ) {
+                        sheetCloseBackAt = now
+                        performGlobalAction(GLOBAL_ACTION_BACK)
+                        ArenaAutoSession.setStatus(this, "Model dipilih. Menutup sheet...")
+                    }
+                    return
+                }
+                val row = findModelRow(nodes)
+                val tapped = when {
+                    row != null -> tapNode(row, "model-row", now)
+                    isCodeModeSheet(nodes) -> tapModelRowCoordinate(nodes, now)
+                    else -> false
+                }
+                if (tapped) {
+                    pickTapAttempt++
+                    modelTapCount++
+                    modelTapped = true
+                    modelTappedAt = now
+                    ArenaAutoSession.setStatus(
+                        this, "Baris model di-tap sekali. Menutup sheet..."
+                    )
                 }
             }
             Step.FILL -> {
                 if (isSheetOpen(nodes)) {
                     // Sheet masih menutupi composer; tutup dulu, jangan isi
-                    // composer di belakang sheet.
-                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    // composer di belakang sheet. BACK ber-cooldown agar
+                    // tidak menutup halaman setelah sheet/keyboard tertutup.
+                    if (now - sheetCloseBackAt >= SHEET_CLOSE_BACK_COOLDOWN_MS) {
+                        sheetCloseBackAt = now
+                        performGlobalAction(GLOBAL_ACTION_BACK)
+                    }
                     return
                 }
                 val composer = findComposer(nodes) ?: return
@@ -381,11 +483,13 @@ class ArenaAutoClickService : AccessibilityService() {
         if (isCodeModeSheet(nodes)) marks += "top-code"
         if (findModelRow(nodes) != null) marks += "model-row"
         if (modelAlreadySelected(nodes)) marks += "chip-model-code"
+        if (findDeselectAll(nodes) != null) marks += "deselect-all"
         return if (marks.isEmpty()) "tidak ada penanda" else marks.joinToString(",")
     }
 
     private fun diagnostics(): String =
-        "[langkah ${step.name}; penanda: $lastMarkers; gesture: $lastGestureResult]"
+        "[langkah ${step.name}; penanda: $lastMarkers; gesture: $lastGestureResult; " +
+            "modelDiTap: $modelTapCount]"
 
     private fun composerContainsBlock(composer: AccessibilityNodeInfo): Boolean {
         val block = ArenaAutoSession.block.trim()
@@ -750,11 +854,11 @@ class ArenaAutoClickService : AccessibilityService() {
     }
 
     /**
-     * Tap koordinat baris model di daftar Top Code Models tanpa search:
-     * x=40% lebar, y di bawah heading dengan offset bergantian mengarah
-     * baris kedua setelah Max (model tujuan), lalu sedikit di atas/bawahnya.
-     * Keberhasilan tetap diverifikasi chip composer; bila chip menunjukkan
-     * model lain, PICK_MODEL membuka sheet lagi dan mencoba offset lain.
+     * Tap koordinat baris model di sheet Top Code Models: x=40% lebar,
+     * y di bawah heading yang terlihat. Setelah search terisi model tujuan
+     * adalah baris pertama hasil search; tanpa search baris kedua setelah
+     * Max. Tap hanya sekali (anti-deselect); retry hanya bila baris
+     * terbukti belum terpilih dari state node.
      */
     private fun tapModelRowCoordinate(nodes: List<AccessibilityNodeInfo>, now: Long): Boolean {
         if (gestureInFlight) return false
@@ -764,8 +868,14 @@ class ArenaAutoClickService : AccessibilityService() {
         } ?: return false
         val metrics = resources.displayMetrics
         val headingRect = Rect().also { heading.getBoundsInScreen(it) }
-        val offsets = listOf(0.11f, 0.085f, 0.135f, 0.06f)
-        val offset = offsets[(pickTapAttempt / 2) % offsets.size]
+        // Hasil search: model tujuan baris pertama di bawah heading.
+        // Tanpa search: baris kedua setelah Max.
+        val offsets = if (searchFilledAt > 0L) {
+            listOf(0.06f, 0.085f, 0.04f)
+        } else {
+            listOf(0.11f, 0.085f, 0.135f, 0.06f)
+        }
+        val offset = offsets[pickTapAttempt % offsets.size]
         val y = headingRect.bottom + metrics.heightPixels * offset
         if (!gestureTap(metrics.widthPixels * 0.40f, y)) return false
         lastTapStep = step
@@ -791,6 +901,28 @@ class ArenaAutoClickService : AccessibilityService() {
         performGlobalAction(GLOBAL_ACTION_BACK)
         ArenaAutoSession.setStatus(this, "Menutup keyboard agar composer terlihat...")
         return true
+    }
+
+    private fun findDeselectAll(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? =
+        nodes.firstOrNull { node ->
+            !isEditable(node) && "deselect all" in nodeLabel(node).lowercase()
+        }
+
+    /**
+     * True hanya bila state node secara eksplisit menunjukkan baris belum
+     * terpilih (checked/selected false pada node yang memang checkable).
+     * State yang tidak terekspos bukan bukti belum terpilih, jadi tidak
+     * boleh memicu tap ulang yang bisa men-deselect.
+     */
+    private fun rowExplicitlyUnselected(row: AccessibilityNodeInfo): Boolean {
+        var current: AccessibilityNodeInfo? = row
+        var depth = 0
+        while (current != null && depth < 4) {
+            if (current.isCheckable) return !current.isChecked
+            current = current.parent
+            depth++
+        }
+        return false
     }
 
     private fun findModelButton(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
@@ -874,6 +1006,13 @@ class ArenaAutoClickService : AccessibilityService() {
         private const val TAP_COOLDOWN_MS = 1_200L
         private const val GESTURE_STUCK_MS = 2_000L
         private const val KEYBOARD_BACK_COOLDOWN_MS = 3_000L
+        private const val DESELECT_SETTLE_MS = 1_500L
+        private const val DESELECT_WAIT_MS = 4_000L
+        private const val SEARCH_WAIT_MS = 6_000L
+        private const val SEARCH_ROW_WAIT_MS = 8_000L
+        private const val MODEL_SETTLE_MS = 1_200L
+        private const val MODEL_RETRY_WAIT_MS = 3_000L
+        private const val SHEET_CLOSE_BACK_COOLDOWN_MS = 1_500L
         private const val MAX_NODES = 900
         private val CHROME_PACKAGES = setOf(
             "com.android.chrome",
