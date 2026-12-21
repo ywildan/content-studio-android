@@ -207,7 +207,7 @@ class ArenaAutoClickService : AccessibilityService() {
         when (step) {
             Step.WAIT_COMPOSER -> {
                 when {
-                    findSearchField(nodes) != null ->
+                    isSheetOpen(nodes) ->
                         goto(Step.SELECT_CODE_MODE, "Sheet model terbuka. Memilih mode code (</>) dulu...")
                     findComposer(nodes) != null && modelAlreadySelected(nodes) ->
                         goto(Step.FILL, "Model sudah sesuai. Mengisi prompt...")
@@ -218,7 +218,7 @@ class ArenaAutoClickService : AccessibilityService() {
                 }
             }
             Step.OPEN_MODEL -> {
-                if (findSearchField(nodes) != null) {
+                if (isSheetOpen(nodes)) {
                     goto(Step.SELECT_CODE_MODE, "Sheet model terbuka. Memilih mode code (</>) dulu...")
                     return
                 }
@@ -235,7 +235,7 @@ class ArenaAutoClickService : AccessibilityService() {
                 when {
                     isCodeModeSheet(nodes) ->
                         goto(Step.SEARCH_MODEL, "Mode code aktif. Mencari model...")
-                    findSearchField(nodes) == null && findComposer(nodes) != null ->
+                    !isSheetOpen(nodes) && findComposer(nodes) != null ->
                         goto(Step.OPEN_MODEL, "Sheet model tertutup, membuka lagi...")
                     else -> {
                         if (tapCodeTab(nodes, now)) {
@@ -274,8 +274,10 @@ class ArenaAutoClickService : AccessibilityService() {
                             )
                         }
                     }
-                    search == null && findComposer(nodes) != null ->
+                    search == null && !isSheetOpen(nodes) && findComposer(nodes) != null ->
                         goto(Step.OPEN_MODEL, "Sheet model belum terbuka, mencoba lagi...")
+                    // Sheet terbuka tapi kotak search tidak terdeteksi: tunggu
+                    // baris model muncul; jangan anggap sheet tertutup.
                 }
             }
             Step.PICK_MODEL -> {
@@ -288,7 +290,7 @@ class ArenaAutoClickService : AccessibilityService() {
                             )
                         }
                     }
-                    findSearchField(nodes) == null && findComposer(nodes) != null -> {
+                    !isSheetOpen(nodes) && findComposer(nodes) != null -> {
                         // Postcondition: sheet tertutup. Pastikan chip mode
                         // code + model benar-benar terpilih sebelum mengisi.
                         if (modelAlreadySelected(nodes)) {
@@ -300,13 +302,13 @@ class ArenaAutoClickService : AccessibilityService() {
                 }
             }
             Step.FILL -> {
-                val composer = findComposer(nodes)
-                if (composer == null) {
-                    if (findSearchField(nodes) != null) {
-                        performGlobalAction(GLOBAL_ACTION_BACK)
-                    }
+                if (isSheetOpen(nodes)) {
+                    // Sheet masih menutupi composer; tutup dulu, jangan isi
+                    // composer di belakang sheet.
+                    performGlobalAction(GLOBAL_ACTION_BACK)
                     return
                 }
+                val composer = findComposer(nodes) ?: return
                 if (isPasswordNode(composer)) {
                     fail("Composer terdeteksi sebagai field password; berhenti demi keamanan. ${diagnostics()}")
                     return
@@ -456,10 +458,11 @@ class ArenaAutoClickService : AccessibilityService() {
      * Tap tab kategori code "</>" di sheet model (tab kedua dari empat tab
      * sejajar: teks, code, gambar, web, di bawah Search models + kotak Tip).
      * Tiga strategi bergantian tiap percobaan, semuanya gesture tap:
-     *  (a) node berlabel "</>"/"code" (ancestor clickable-nya),
-     *  (b) heuristik baris tab (tab kedua),
-     *  (c) koordinat relatif: x=38% lebar layar, y tepat di atas teks
-     *      "Top Text Models" (baris tab berada persis di atasnya).
+     *  (a) UTAMA koordinat dari heading "Top Text Models": x=38% lebar
+     *      layar, y tepat di atas heading (baris tab persis di atasnya);
+     *      tidak bergantung kotak search yang bisa tidak terdeteksi,
+     *  (b) node berlabel "</>"/"code" (ancestor clickable-nya),
+     *  (c) heuristik baris tab (tab kedua).
      * Keberhasilan tetap hanya diakui bila "Top Code Models" muncul.
      */
     private fun tapCodeTab(nodes: List<AccessibilityNodeInfo>, now: Long): Boolean {
@@ -467,11 +470,11 @@ class ArenaAutoClickService : AccessibilityService() {
         if (lastTapStep == step && now - lastTapAt < TAP_COOLDOWN_MS) return false
         val strategy = codeTapAttempt % 3
         val tapped = when (strategy) {
-            0 -> {
+            1 -> {
                 lastCodeStrategy = "node berlabel"
                 findLabelledCodeTab(nodes)?.let { tapNode(it, "code-tab-label", now) } ?: false
             }
-            1 -> {
+            2 -> {
                 lastCodeStrategy = "heuristik baris tab"
                 findTabRowCodeTab(nodes)?.let { tapNode(it, "code-tab-row", now) } ?: false
             }
@@ -517,10 +520,10 @@ class ArenaAutoClickService : AccessibilityService() {
             lastGestureResult = "koordinat di luar layar"
             return false
         }
-        // Stroke satu titik 80ms: tap sungguhan tanpa gerakan.
+        // Stroke satu titik 120ms: tap sungguhan tanpa gerakan.
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 80L))
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 120L))
             .build()
         lastGestureResult = "gesture dikirim, menunggu hasil"
         gestureInFlight = true
@@ -576,6 +579,8 @@ class ArenaAutoClickService : AccessibilityService() {
             "arena.ai" in label ||
                 "what would you like to do" in label ||
                 "search models" in label ||
+                "top text models" in label ||
+                "top code models" in label ||
                 "ask anything" in label ||
                 "describe the website" in label
         }
@@ -599,18 +604,54 @@ class ArenaAutoClickService : AccessibilityService() {
             .maxByOrNull { node -> Rect().also { node.getBoundsInScreen(it) }.top }
     }
 
-    private fun findSearchField(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? =
+    private fun findSearchField(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
         nodes.firstOrNull { node ->
             isEditable(node) && "search models" in nodeLabel(node).lowercase()
-        } ?: nodes.firstOrNull { node ->
+        }?.let { return it }
+        nodes.firstOrNull { node ->
             "search models" in nodeLabel(node).lowercase()
+        }?.let { return it }
+        // Di perangkat nyata label/editable kotak "Search models" bisa tidak
+        // cocok sama sekali. Bila penanda sheet (Top Text/Code Models) ada,
+        // kotak search adalah editable lebar di bagian atas sheet, di atas
+        // heading dan bukan composer (composer berlabel ask/describe dan
+        // berada di bawah sheet).
+        val heading = sheetHeading(nodes) ?: return null
+        val headingRect = Rect().also { heading.getBoundsInScreen(it) }
+        val metrics = resources.displayMetrics
+        return nodes
+            .filter { node ->
+                if (!isEditable(node) || isPasswordNode(node)) return@filter false
+                val label = nodeLabel(node).lowercase()
+                if ("ask anything" in label || "describe" in label) return@filter false
+                val rect = Rect().also { node.getBoundsInScreen(it) }
+                rect.width() > metrics.widthPixels * 0.5 &&
+                    rect.bottom <= headingRect.top &&
+                    rect.top > metrics.heightPixels * 0.2
+            }
+            .maxByOrNull { node -> Rect().also { node.getBoundsInScreen(it) }.top }
+    }
+
+    private fun sheetHeading(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? =
+        nodes.firstOrNull { node ->
+            val label = nodeLabel(node).lowercase()
+            "top text models" in label || "top code models" in label
         }
+
+    /**
+     * Sheet model terbuka bila salah satu penandanya ada. Kotak search saja
+     * tidak cukup: di perangkat nyata labelnya bisa tidak terdeteksi padahal
+     * sheet jelas terbuka (penanda top-text), dan langkah tidak boleh macet
+     * menunggu search field.
+     */
+    private fun isSheetOpen(nodes: List<AccessibilityNodeInfo>): Boolean =
+        findSearchField(nodes) != null || isTextModeSheet(nodes) || isCodeModeSheet(nodes)
 
     private fun modelAlreadySelected(nodes: List<AccessibilityNodeInfo>): Boolean {
         val model = ArenaAutoSession.model
         if (model.isBlank()) return true
         // Nama model tampil di bar composer (bukan di sheet daftar model).
-        if (findSearchField(nodes) != null) return false
+        if (isSheetOpen(nodes)) return false
         // Chip composer mode code menampilkan "</>" + nama model; tanpa
         // penanda code, model yang sama di mode teks tidak boleh dilewati.
         val codeChip = nodes.any { "</>" in nodeLabel(it) }
@@ -626,22 +667,34 @@ class ArenaAutoClickService : AccessibilityService() {
     private fun findLabelledCodeTab(
         nodes: List<AccessibilityNodeInfo>
     ): AccessibilityNodeInfo? {
-        val search = findSearchField(nodes) ?: return null
-        val searchRect = Rect().also { search.getBoundsInScreen(it) }
+        val metrics = resources.displayMetrics
+        val searchRect = findSearchField(nodes)?.let { Rect().also { r -> it.getBoundsInScreen(r) } }
+        val headingRect = sheetHeading(nodes)?.let { Rect().also { r -> it.getBoundsInScreen(r) } }
+        if (searchRect == null && headingRect == null) return null
+        val minTop = searchRect?.bottom?.minus(20)
+            ?: (headingRect!!.top - metrics.heightPixels * 0.25).toInt()
         return nodes.firstOrNull { node ->
             val label = nodeLabel(node).lowercase()
+            val rect = Rect().also { node.getBoundsInScreen(it) }
             ("</>" in label || label == "code" || "code models" in label) &&
                 clickableAncestor(node) != null &&
-                Rect().also { node.getBoundsInScreen(it) }.top >= searchRect.bottom - 20
+                rect.top >= minTop &&
+                (headingRect == null || rect.bottom <= headingRect.top + 20)
         }
     }
 
     private fun findTabRowCodeTab(
         nodes: List<AccessibilityNodeInfo>
     ): AccessibilityNodeInfo? {
-        val search = findSearchField(nodes) ?: return null
-        val searchRect = Rect().also { search.getBoundsInScreen(it) }
         val metrics = resources.displayMetrics
+        val searchRect = findSearchField(nodes)?.let { Rect().also { r -> it.getBoundsInScreen(r) } }
+        val headingRect = sheetHeading(nodes)?.let { Rect().also { r -> it.getBoundsInScreen(r) } }
+        if (searchRect == null && headingRect == null) return null
+        // Baris tab: di bawah kotak search, atau tepat di atas heading.
+        val minTop = searchRect?.bottom
+            ?: (headingRect!!.top - metrics.heightPixels * 0.25).toInt()
+        val maxTop = headingRect?.top
+            ?: (searchRect!!.bottom + metrics.heightPixels * 0.35).toInt()
         val candidates = nodes.filter { node ->
             if (!node.isClickable || !node.isEnabled) return@filter false
             val label = nodeLabel(node)
@@ -649,8 +702,8 @@ class ArenaAutoClickService : AccessibilityService() {
             val rect = Rect().also { node.getBoundsInScreen(it) }
             rect.width() > metrics.widthPixels * 0.15 &&
                 rect.height() in 60..300 &&
-                rect.top > searchRect.bottom &&
-                rect.top < searchRect.bottom + metrics.heightPixels * 0.35
+                rect.top > minTop &&
+                rect.top < maxTop
         }
         // Kelompokkan per baris (top berdekatan), ambil baris berisi >=3 tab.
         val rows = candidates.groupBy { node ->
@@ -669,7 +722,7 @@ class ArenaAutoClickService : AccessibilityService() {
         return nodes.firstOrNull { node ->
             val label = nodeLabel(node).lowercase()
             label.isNotBlank() && hints.any { it in label } &&
-                findSearchField(nodes) == null
+                !isSheetOpen(nodes)
         }
     }
 
