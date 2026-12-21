@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Content Studio</string>
+    <string name="arena_auto_service_label">Content Studio — auto-klik Arena</string>
+    <string name="arena_auto_service_description">Hanya bekerja saat kamu menekan tombol Kirim otomatis via Chrome di Content Studio: memilih model arena.ai, mengisi prompt, dan mengirimnya di Chrome. Di luar sesi itu layanan ini tidak melakukan apa pun.</string>
 </resources>

@@ -38,8 +38,11 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.runtime.LaunchedEffect
 import io.infomenarik.studio.StudioViewModel
+import io.infomenarik.studio.auto.ArenaAutoSession
 import io.infomenarik.studio.util.buildArenaBlock
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 class StudioBridge(private val onMessage: (String) -> Unit) {
@@ -110,6 +113,51 @@ fun ArenaScreen(viewModel: StudioViewModel, modifier: Modifier) {
         }
     }
 
+    var autoStatus by remember { mutableStateOf(ArenaAutoSession.lastStatus(context)) }
+    var serviceEnabled by remember { mutableStateOf(ArenaAutoSession.isServiceEnabled(context)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            serviceEnabled = ArenaAutoSession.isServiceEnabled(context)
+            autoStatus = ArenaAutoSession.lastStatus(context)
+            delay(1000)
+        }
+    }
+
+    fun openAccessibilitySettings() {
+        runCatching {
+            context.startActivity(
+                Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            )
+        }.onFailure { viewModel.notify("Pengaturan Aksesibilitas tidak bisa dibuka.") }
+    }
+
+    fun sendViaChromeAuto() {
+        if (block.isBlank()) {
+            viewModel.notify("Blok arena masih kosong.")
+            return
+        }
+        if (!ArenaAutoSession.isServiceEnabled(context)) {
+            viewModel.notify("Aktifkan dulu layanan aksesibilitas Content Studio.")
+            openAccessibilitySettings()
+            return
+        }
+        clipboard.setText(AnnotatedString(block))
+        ArenaAutoSession.arm(context, block, appSettings.arenaModel)
+        autoStatus = ArenaAutoSession.lastStatus(context)
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(arenaUrl)).apply {
+            setPackage("com.android.chrome")
+        }
+        runCatching { context.startActivity(intent) }
+            .onFailure {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(arenaUrl)))
+                }.onFailure {
+                    ArenaAutoSession.cancel(context, "Chrome tidak bisa dibuka.")
+                    viewModel.notify("Chrome tidak bisa dibuka.")
+                }
+            }
+    }
+
     fun sendToArena() {
         if (block.isBlank()) {
             viewModel.notify("Blok arena masih kosong.")
@@ -134,6 +182,55 @@ fun ArenaScreen(viewModel: StudioViewModel, modifier: Modifier) {
             )
         }
 
+        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+            PrimaryButton(
+                text = "Kirim otomatis via Chrome",
+                onClick = { sendViaChromeAuto() },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = block.isNotBlank()
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (serviceEnabled) {
+                    "Aksesibilitas aktif. App membuka arena.ai di Chrome (sudah login Google), " +
+                        "memilih model ${appSettings.arenaModel}, mengisi prompt, lalu mengirim. " +
+                        "Izin hanya dipakai selama sesi ini (maks 3 menit)."
+                } else {
+                    "Perlu izin aksesibilitas sekali: aktifkan \"Content Studio — auto-klik Arena\" " +
+                        "di Pengaturan Aksesibilitas. Izin hanya dipakai saat sesi kirim otomatis " +
+                        "di arena.ai lewat Chrome."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryButton(
+                    text = "Pengaturan Aksesibilitas",
+                    onClick = { openAccessibilitySettings() },
+                    modifier = Modifier.weight(1f)
+                )
+                SecondaryButton(
+                    text = "Batalkan sesi",
+                    onClick = {
+                        ArenaAutoSession.cancel(context)
+                        autoStatus = ArenaAutoSession.lastStatus(context)
+                    },
+                    modifier = Modifier.weight(1f),
+                    enabled = ArenaAutoSession.isArmed
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                autoStatus,
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -141,7 +238,7 @@ fun ArenaScreen(viewModel: StudioViewModel, modifier: Modifier) {
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             PrimaryButton(
-                text = "Isi & Kirim",
+                text = "Isi & Kirim (WebView)",
                 onClick = { sendToArena() },
                 modifier = Modifier.weight(1f),
                 enabled = block.isNotBlank()
