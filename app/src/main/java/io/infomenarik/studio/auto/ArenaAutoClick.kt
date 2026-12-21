@@ -1,8 +1,10 @@
 package io.infomenarik.studio.auto
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
@@ -92,6 +94,8 @@ class ArenaAutoClickService : AccessibilityService() {
     private var lastRunAt = 0L
     private var sessionStartedAt = 0L
     private var codeTabClickedAt = 0L
+    private var codeTapAttempt = 0
+    private var lastCodeStrategy = "belum dicoba"
 
     override fun onInterrupt() = Unit
 
@@ -113,11 +117,13 @@ class ArenaAutoClickService : AccessibilityService() {
             sessionStartedAt = ArenaAutoSession.armedAt
             step = Step.WAIT_COMPOSER
             codeTabClickedAt = 0L
+            codeTapAttempt = 0
+            lastCodeStrategy = "belum dicoba"
             stepDeadline = now + STEP_TIMEOUT_MS
         }
         if (now > stepDeadline) {
             if (step == Step.SELECT_CODE_MODE) {
-                fail("Tab mode code (</>) tidak terverifikasi terbuka, jadi model tidak dipilih di mode teks. Pilih mode code + model manual di Chrome; blok prompt ada di clipboard.")
+                fail("Tab mode code (</>) tidak terverifikasi terbuka (strategi terakhir: $lastCodeStrategy), jadi model tidak dipilih di mode teks. Pilih mode code + model manual di Chrome; blok prompt ada di clipboard.")
             } else {
                 fail("Langkah ${step.name} timeout. Lanjutkan manual di Chrome; blok prompt ada di clipboard.")
             }
@@ -157,10 +163,15 @@ class ArenaAutoClickService : AccessibilityService() {
                     findSearchField(nodes) == null && findComposer(nodes) != null ->
                         goto(Step.OPEN_MODEL, "Sheet model tertutup, membuka lagi...")
                     codeTabClickedAt == 0L || now - codeTabClickedAt > CODE_TAB_RETRY_MS -> {
-                        val tab = findCodeTab(nodes)
-                        if (tab != null && clickNode(tab)) {
+                        // ACTION_CLICK saja terbukti tidak mengaktifkan tab
+                        // code di perangkat nyata; pakai gesture tap
+                        // sungguhan, bergantian tiga strategi tiap retry.
+                        if (tapCodeTab(nodes)) {
                             codeTabClickedAt = now
-                            ArenaAutoSession.setStatus(this, "Tab code (</>) diklik. Memverifikasi mode code...")
+                            ArenaAutoSession.setStatus(
+                                this,
+                                "Tab code (</>) di-tap ($lastCodeStrategy). Memverifikasi mode code..."
+                            )
                         }
                     }
                 }
@@ -323,21 +334,88 @@ class ArenaAutoClickService : AccessibilityService() {
         nodes.any { "top text models" in nodeLabel(it).lowercase() }
 
     /**
-     * Tab kategori code "</>" di sheet model: tab kedua dari empat tab
-     * sejajar (teks, code, gambar, web) di bawah kotak Search models.
-     * Utamakan label "</>"/"code"; bila ikonnya tanpa label, pakai posisi.
+     * Tap tab kategori code "</>" di sheet model (tab kedua dari empat tab
+     * sejajar: teks, code, gambar, web, di bawah Search models + kotak Tip).
+     * Tiga strategi bergantian tiap retry, semuanya gesture tap sungguhan
+     * di titik tengah target:
+     *  (a) node berlabel "</>"/"code",
+     *  (b) heuristik baris tab (tab kedua),
+     *  (c) koordinat relatif: x=38% lebar layar, y tepat di atas teks
+     *      "Top Text Models" (baris tab berada persis di atasnya).
+     * Keberhasilan tetap hanya diakui bila "Top Code Models" muncul.
      */
-    private fun findCodeTab(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
+    private fun tapCodeTab(nodes: List<AccessibilityNodeInfo>): Boolean {
+        val strategy = codeTapAttempt % 3
+        codeTapAttempt++
+        val tapped = when (strategy) {
+            0 -> {
+                lastCodeStrategy = "node berlabel"
+                findLabelledCodeTab(nodes)?.let { gestureTapNode(it) } ?: false
+            }
+            1 -> {
+                lastCodeStrategy = "heuristik baris tab"
+                findTabRowCodeTab(nodes)?.let { gestureTapNode(it) } ?: false
+            }
+            else -> {
+                lastCodeStrategy = "koordinat relatif"
+                val metrics = resources.displayMetrics
+                val heading = nodes.firstOrNull {
+                    "top text models" in nodeLabel(it).lowercase()
+                }
+                val y = if (heading != null) {
+                    Rect().also { heading.getBoundsInScreen(it) }.top -
+                        metrics.heightPixels * 0.04f
+                } else {
+                    val search = findSearchField(nodes) ?: return false
+                    Rect().also { search.getBoundsInScreen(it) }.bottom +
+                        metrics.heightPixels * 0.16f
+                }
+                gestureTap(metrics.widthPixels * 0.38f, y)
+            }
+        }
+        // Strategi yang targetnya tidak ketemu jangan membuang satu siklus
+        // retry penuh; langsung coba strategi berikutnya di event berikut.
+        if (!tapped) codeTabClickedAt = 0L
+        return tapped
+    }
+
+    private fun gestureTapNode(node: AccessibilityNodeInfo): Boolean {
+        var rect = Rect().also { node.getBoundsInScreen(it) }
+        if (rect.isEmpty) {
+            val ancestor = clickableAncestor(node) ?: return false
+            rect = Rect().also { ancestor.getBoundsInScreen(it) }
+            if (rect.isEmpty) return false
+        }
+        return gestureTap(rect.exactCenterX(), rect.exactCenterY())
+    }
+
+    private fun gestureTap(x: Float, y: Float): Boolean {
+        if (x <= 0f || y <= 0f) return false
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 80L))
+            .build()
+        return dispatchGesture(gesture, null, null)
+    }
+
+    private fun findLabelledCodeTab(
+        nodes: List<AccessibilityNodeInfo>
+    ): AccessibilityNodeInfo? {
         val search = findSearchField(nodes) ?: return null
         val searchRect = Rect().also { search.getBoundsInScreen(it) }
-        val labelled = nodes.firstOrNull { node ->
+        return nodes.firstOrNull { node ->
             val label = nodeLabel(node).lowercase()
             ("</>" in label || label == "code" || "code models" in label) &&
                 clickableAncestor(node) != null &&
                 Rect().also { node.getBoundsInScreen(it) }.top >= searchRect.bottom - 20
         }
-        if (labelled != null) return labelled
+    }
 
+    private fun findTabRowCodeTab(
+        nodes: List<AccessibilityNodeInfo>
+    ): AccessibilityNodeInfo? {
+        val search = findSearchField(nodes) ?: return null
+        val searchRect = Rect().also { search.getBoundsInScreen(it) }
         val metrics = resources.displayMetrics
         val candidates = nodes.filter { node ->
             if (!node.isClickable || !node.isEnabled) return@filter false
@@ -441,7 +519,7 @@ class ArenaAutoClickService : AccessibilityService() {
     companion object {
         private const val STEP_TIMEOUT_MS = 25_000L
         private const val SEND_GRACE_MS = 8_000L
-        private const val CODE_TAB_RETRY_MS = 4_000L
+        private const val CODE_TAB_RETRY_MS = 3_000L
         private const val MAX_NODES = 900
         private val CHROME_PACKAGES = setOf(
             "com.android.chrome",
