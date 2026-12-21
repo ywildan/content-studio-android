@@ -85,12 +85,13 @@ object ArenaAutoSession {
 
 class ArenaAutoClickService : AccessibilityService() {
 
-    private enum class Step { WAIT_COMPOSER, OPEN_MODEL, SEARCH_MODEL, PICK_MODEL, FILL, SEND }
+    private enum class Step { WAIT_COMPOSER, OPEN_MODEL, SELECT_CODE_MODE, SEARCH_MODEL, PICK_MODEL, FILL, SEND }
 
     private var step = Step.WAIT_COMPOSER
     private var stepDeadline = 0L
     private var lastRunAt = 0L
     private var sessionStartedAt = 0L
+    private var codeTabClickedAt = 0L
 
     override fun onInterrupt() = Unit
 
@@ -111,10 +112,15 @@ class ArenaAutoClickService : AccessibilityService() {
         if (sessionStartedAt != ArenaAutoSession.armedAt) {
             sessionStartedAt = ArenaAutoSession.armedAt
             step = Step.WAIT_COMPOSER
+            codeTabClickedAt = 0L
             stepDeadline = now + STEP_TIMEOUT_MS
         }
         if (now > stepDeadline) {
-            fail("Langkah ${step.name} timeout. Lanjutkan manual di Chrome; blok prompt ada di clipboard.")
+            if (step == Step.SELECT_CODE_MODE) {
+                fail("Tab mode code (</>) tidak terverifikasi terbuka, jadi model tidak dipilih di mode teks. Pilih mode code + model manual di Chrome; blok prompt ada di clipboard.")
+            } else {
+                fail("Langkah ${step.name} timeout. Lanjutkan manual di Chrome; blok prompt ada di clipboard.")
+            }
             return
         }
 
@@ -136,15 +142,34 @@ class ArenaAutoClickService : AccessibilityService() {
             }
             Step.OPEN_MODEL -> {
                 if (findSearchField(nodes) != null) {
-                    goto(Step.SEARCH_MODEL, "Sheet model terbuka. Mencari model...")
+                    goto(Step.SELECT_CODE_MODE, "Sheet model terbuka. Memilih mode code (</>) dulu...")
                     return
                 }
                 val button = findModelButton(nodes)
                 if (button != null && clickNode(button)) {
-                    goto(Step.SEARCH_MODEL, "Pemilih model diklik. Mencari model...")
+                    goto(Step.SELECT_CODE_MODE, "Pemilih model diklik. Memilih mode code (</>) dulu...")
+                }
+            }
+            Step.SELECT_CODE_MODE -> {
+                when {
+                    isCodeModeSheet(nodes) ->
+                        goto(Step.SEARCH_MODEL, "Mode code aktif. Mencari model...")
+                    findSearchField(nodes) == null && findComposer(nodes) != null ->
+                        goto(Step.OPEN_MODEL, "Sheet model tertutup, membuka lagi...")
+                    codeTabClickedAt == 0L || now - codeTabClickedAt > CODE_TAB_RETRY_MS -> {
+                        val tab = findCodeTab(nodes)
+                        if (tab != null && clickNode(tab)) {
+                            codeTabClickedAt = now
+                            ArenaAutoSession.setStatus(this, "Tab code (</>) diklik. Memverifikasi mode code...")
+                        }
+                    }
                 }
             }
             Step.SEARCH_MODEL -> {
+                if (!isCodeModeSheet(nodes) && isTextModeSheet(nodes)) {
+                    goto(Step.SELECT_CODE_MODE, "Masih mode teks. Memilih mode code (</>) dulu...")
+                    return
+                }
                 val target = findExactText(nodes, ArenaAutoSession.model)
                 if (target != null && !isEditable(target)) {
                     goto(Step.PICK_MODEL, "Model ketemu di daftar. Memilih...")
@@ -285,7 +310,54 @@ class ArenaAutoClickService : AccessibilityService() {
         if (model.isBlank()) return true
         // Nama model tampil di bar composer (bukan di sheet daftar model).
         if (findSearchField(nodes) != null) return false
-        return findExactText(nodes, model) != null
+        // Chip composer mode code menampilkan "</>" + nama model; tanpa
+        // penanda code, model yang sama di mode teks tidak boleh dilewati.
+        val codeChip = nodes.any { "</>" in nodeLabel(it) }
+        return codeChip && findExactText(nodes, model) != null
+    }
+
+    private fun isCodeModeSheet(nodes: List<AccessibilityNodeInfo>): Boolean =
+        nodes.any { "top code models" in nodeLabel(it).lowercase() }
+
+    private fun isTextModeSheet(nodes: List<AccessibilityNodeInfo>): Boolean =
+        nodes.any { "top text models" in nodeLabel(it).lowercase() }
+
+    /**
+     * Tab kategori code "</>" di sheet model: tab kedua dari empat tab
+     * sejajar (teks, code, gambar, web) di bawah kotak Search models.
+     * Utamakan label "</>"/"code"; bila ikonnya tanpa label, pakai posisi.
+     */
+    private fun findCodeTab(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
+        val search = findSearchField(nodes) ?: return null
+        val searchRect = Rect().also { search.getBoundsInScreen(it) }
+        val labelled = nodes.firstOrNull { node ->
+            val label = nodeLabel(node).lowercase()
+            ("</>" in label || label == "code" || "code models" in label) &&
+                clickableAncestor(node) != null &&
+                Rect().also { node.getBoundsInScreen(it) }.top >= searchRect.bottom - 20
+        }
+        if (labelled != null) return labelled
+
+        val metrics = resources.displayMetrics
+        val candidates = nodes.filter { node ->
+            if (!node.isClickable || !node.isEnabled) return@filter false
+            val label = nodeLabel(node)
+            if (label.length > 2) return@filter false
+            val rect = Rect().also { node.getBoundsInScreen(it) }
+            rect.width() > metrics.widthPixels * 0.15 &&
+                rect.height() in 60..300 &&
+                rect.top > searchRect.bottom &&
+                rect.top < searchRect.bottom + metrics.heightPixels * 0.35
+        }
+        // Kelompokkan per baris (top berdekatan), ambil baris berisi >=3 tab.
+        val rows = candidates.groupBy { node ->
+            Rect().also { node.getBoundsInScreen(it) }.top / 60
+        }.values.filter { it.size >= 3 }
+        val row = rows.minByOrNull { group ->
+            group.minOf { Rect().also { r -> it.getBoundsInScreen(r) }.top }
+        } ?: return null
+        return row.sortedBy { Rect().also { r -> it.getBoundsInScreen(r) }.left }
+            .getOrNull(1)
     }
 
     private fun findModelButton(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
@@ -369,6 +441,7 @@ class ArenaAutoClickService : AccessibilityService() {
     companion object {
         private const val STEP_TIMEOUT_MS = 25_000L
         private const val SEND_GRACE_MS = 8_000L
+        private const val CODE_TAB_RETRY_MS = 4_000L
         private const val MAX_NODES = 900
         private val CHROME_PACKAGES = setOf(
             "com.android.chrome",
