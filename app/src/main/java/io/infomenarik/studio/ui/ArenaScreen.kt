@@ -1,6 +1,7 @@
 package io.infomenarik.studio.ui
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Handler
@@ -32,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -207,6 +209,35 @@ fun ArenaScreen(viewModel: StudioViewModel, modifier: Modifier) {
 }
 
 
+/**
+ * Arm sesi auto-klik dan buka arena.ai di Chrome. Dipakai tombol manual
+ * maupun mode auto V2. Pemanggil memastikan aksesibilitas aktif dan blok
+ * tidak kosong.
+ */
+fun startArenaAutoSend(
+    context: Context,
+    clipboard: ClipboardManager,
+    block: String,
+    arenaUrl: String,
+    arenaModel: String,
+    notify: (String) -> Unit
+) {
+    clipboard.setText(AnnotatedString(block))
+    ArenaAutoSession.arm(context, block, arenaModel)
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(normalizeArenaUrl(arenaUrl))).apply {
+        setPackage("com.android.chrome")
+    }
+    runCatching { context.startActivity(intent) }
+        .onFailure {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalizeArenaUrl(arenaUrl))))
+            }.onFailure {
+                ArenaAutoSession.cancel(context, "Chrome tidak bisa dibuka.")
+                notify("Chrome tidak bisa dibuka.")
+            }
+        }
+}
+
 @Composable
 fun ArenaAutoClickControls(
     block: String,
@@ -245,21 +276,8 @@ fun ArenaAutoClickControls(
             openAccessibilitySettings()
             return
         }
-        clipboard.setText(AnnotatedString(block))
-        ArenaAutoSession.arm(context, block, arenaModel)
+        startArenaAutoSend(context, clipboard, block, arenaUrl, arenaModel, notify)
         autoStatus = ArenaAutoSession.lastStatus(context)
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(normalizeArenaUrl(arenaUrl))).apply {
-            setPackage("com.android.chrome")
-        }
-        runCatching { context.startActivity(intent) }
-            .onFailure {
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalizeArenaUrl(arenaUrl))))
-                }.onFailure {
-                    ArenaAutoSession.cancel(context, "Chrome tidak bisa dibuka.")
-                    notify("Chrome tidak bisa dibuka.")
-                }
-            }
     }
 
     Column(modifier = modifier) {

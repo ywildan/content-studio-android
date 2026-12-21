@@ -70,6 +70,7 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
     var showTelegramToken by remember { mutableStateOf(false) }
     var linkSuffix by remember { mutableStateOf(initial.linkSuffix) }
     var autoCleanAudio by remember { mutableStateOf(initial.autoCleanAudio) }
+    var v2AutoSendChrome by remember { mutableStateOf(initial.v2AutoSendChrome) }
 
     fun draft() = AppSettings(
         routerBase = routerBase,
@@ -90,7 +91,8 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
         telegramBotToken = telegramBotToken.trim(),
         telegramChatId = telegramChatId.trim(),
         linkSuffix = linkSuffix.trim(),
-        autoCleanAudio = autoCleanAudio
+        autoCleanAudio = autoCleanAudio,
+        v2AutoSendChrome = v2AutoSendChrome
     )
 
     val latestDraft = rememberUpdatedState(draft())
@@ -308,6 +310,19 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
                 }
                 Spacer(Modifier.size(10.dp))
                 Switch(checked = autoPromptDrop, onCheckedChange = { autoPromptDrop = it })
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Kirim otomatis via Chrome di V2", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Bila aktif, V2 langsung menjalankan kirim otomatis via Chrome begitu blok arena siap, tanpa menekan tombol manual. Perlu layanan aksesibilitas Content Studio aktif.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StudioColors.Muted
+                    )
+                }
+                Spacer(Modifier.size(10.dp))
+                Switch(checked = v2AutoSendChrome, onCheckedChange = { v2AutoSendChrome = it })
             }
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
@@ -547,7 +562,8 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
                         telegramBotToken = telegramBotToken.trim(),
                         telegramChatId = telegramChatId.trim(),
                         linkSuffix = linkSuffix.trim(),
-                        autoCleanAudio = autoCleanAudio
+                        autoCleanAudio = autoCleanAudio,
+                        v2AutoSendChrome = v2AutoSendChrome
                     )
                 )
             },

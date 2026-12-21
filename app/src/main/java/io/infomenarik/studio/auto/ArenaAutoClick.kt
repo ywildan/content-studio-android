@@ -88,7 +88,7 @@ object ArenaAutoSession {
 
 class ArenaAutoClickService : AccessibilityService() {
 
-    private enum class Step { WAIT_COMPOSER, OPEN_MODEL, SELECT_CODE_MODE, SEARCH_MODEL, PICK_MODEL, FILL, SEND }
+    private enum class Step { WAIT_COMPOSER, OPEN_MODEL, SELECT_CODE_MODE, PICK_MODEL, FILL, SEND }
 
     private var step = Step.WAIT_COMPOSER
     private var stepDeadline = 0L
@@ -103,7 +103,6 @@ class ArenaAutoClickService : AccessibilityService() {
     private var lastTapStep: Step? = null
     private var lastTapAt = 0L
     private var lastMarkers = "belum ada penanda"
-    private var searchTextSetFor = ""
     private var fillAttempts = 0
     private var lastFillAt = 0L
     private var sendTapAt = 0L
@@ -183,7 +182,6 @@ class ArenaAutoClickService : AccessibilityService() {
             lastTapStep = null
             lastTapAt = 0L
             lastMarkers = "belum ada penanda"
-            searchTextSetFor = ""
             fillAttempts = 0
             lastFillAt = 0L
             sendTapAt = 0L
@@ -238,7 +236,7 @@ class ArenaAutoClickService : AccessibilityService() {
             Step.SELECT_CODE_MODE -> {
                 when {
                     isCodeModeSheet(nodes) ->
-                        goto(Step.SEARCH_MODEL, "Mode code aktif. Mencari model...")
+                        goto(Step.PICK_MODEL, "Mode code aktif. Memilih model dari daftar...")
                     !isSheetOpen(nodes) && findComposer(nodes) != null ->
                         goto(Step.OPEN_MODEL, "Sheet model tertutup, membuka lagi...")
                     else -> {
@@ -251,48 +249,15 @@ class ArenaAutoClickService : AccessibilityService() {
                     }
                 }
             }
-            Step.SEARCH_MODEL -> {
+            Step.PICK_MODEL -> {
+                // Search sengaja dilewati: mengisi kotak search memunculkan
+                // keyboard (sheet bergeser) dan baris model tidak terdeteksi
+                // di perangkat nyata. Di daftar Top Code Models model tujuan
+                // sudah terlihat, jadi langsung tap barisnya.
                 if (!isCodeModeSheet(nodes) && isTextModeSheet(nodes)) {
                     goto(Step.SELECT_CODE_MODE, "Masih mode teks. Memilih mode code (</>) dulu...")
                     return
                 }
-                // Baris model harus node non-editable di bawah heading.
-                // findExactText saja menemukan kotak search itu sendiri
-                // (teksnya persis nama model setelah diisi) sehingga
-                // langkah ini berputar tanpa kemajuan sampai timeout.
-                if (findModelRow(nodes) != null) {
-                    goto(Step.PICK_MODEL, "Model ketemu di daftar. Memilih...")
-                    return
-                }
-                val search = findSearchField(nodes)
-                when {
-                    search != null && ArenaAutoSession.model.isNotBlank() -> {
-                        if (nodeText(search) != ArenaAutoSession.model &&
-                            searchTextSetFor != ArenaAutoSession.model
-                        ) {
-                            // Isi search sekali, lalu tunggu baris model
-                            // muncul; jangan goto berputar yang me-reset
-                            // deadline tanpa kemajuan.
-                            tapNode(search, "search-field", now)
-                            if (setNodeText(search, ArenaAutoSession.model)) {
-                                searchTextSetFor = ArenaAutoSession.model
-                            }
-                            ArenaAutoSession.setStatus(
-                                this, "Mencari \"${ArenaAutoSession.model}\"..."
-                            )
-                        } else {
-                            ArenaAutoSession.setStatus(
-                                this, "Search terisi. Menunggu baris model muncul..."
-                            )
-                        }
-                    }
-                    search == null && !isSheetOpen(nodes) && findComposer(nodes) != null ->
-                        goto(Step.OPEN_MODEL, "Sheet model belum terbuka, mencoba lagi...")
-                    // Sheet terbuka tapi kotak search tidak terdeteksi: tunggu
-                    // baris model muncul; jangan anggap sheet tertutup.
-                }
-            }
-            Step.PICK_MODEL -> {
                 val row = findModelRow(nodes)
                 when {
                     !isSheetOpen(nodes) && findComposer(nodes) != null -> {
@@ -313,9 +278,9 @@ class ArenaAutoClickService : AccessibilityService() {
                         }
                     }
                     isCodeModeSheet(nodes) -> {
-                        // Fallback koordinat baris pertama hasil search:
-                        // x=40% lebar, y tepat di bawah heading Top Code
-                        // Models. Bergantian dengan tap node baris.
+                        // Fallback koordinat baris model di daftar code
+                        // (baris kedua setelah Max). Bergantian dengan tap
+                        // node baris dan beberapa offset vertikal.
                         if (tapModelRowCoordinate(nodes, now)) {
                             pickTapAttempt++
                             ArenaAutoSession.setStatus(
@@ -688,7 +653,10 @@ class ArenaAutoClickService : AccessibilityService() {
         // Chip composer mode code menampilkan "</>" + nama model; tanpa
         // penanda code, model yang sama di mode teks tidak boleh dilewati.
         val codeChip = nodes.any { "</>" in nodeLabel(it) }
-        return codeChip && findExactText(nodes, model) != null
+        val normalized = normalizeForMatch(model)
+        return codeChip && nodes.any { node ->
+            !isEditable(node) && normalized in normalizeForMatch(nodeLabel(node))
+        }
     }
 
     private fun isCodeModeSheet(nodes: List<AccessibilityNodeInfo>): Boolean =
@@ -749,26 +717,45 @@ class ArenaAutoClickService : AccessibilityService() {
             .getOrNull(1)
     }
 
+    /** Normalisasi untuk pencocokan longgar: huruf kecil, hanya alfanumerik. */
+    private fun normalizeForMatch(text: String): String =
+        text.lowercase().filter { it.isLetterOrDigit() }
+
     /**
-     * Baris model di sheet: teks persis nama model, TIDAK editable (kotak
-     * search yang sudah terisi nama model juga cocok teksnya), dan berada
-     * di bawah heading Top Code/Text Models bila heading terdeteksi.
+     * Baris model di sheet daftar code. Pencocokan longgar (normalisasi
+     * huruf kecil, buang spasi/tanda hubung, contains) karena teks node
+     * baris model di perangkat nyata tidak persis sama dengan nama model
+     * (letter-spacing/font mono), sehingga penanda model-row tidak pernah
+     * muncul dengan pencocokan persis. Node editable dikecualikan (kotak
+     * search), diutamakan yang di bawah heading dan berlabel terpendek
+     * (bukan kontainer daftar yang memuat semua nama model), tetapi tidak
+     * gagal hanya karena bounds heading.
      */
     private fun findModelRow(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
-        val model = ArenaAutoSession.model
+        val model = normalizeForMatch(ArenaAutoSession.model)
         if (model.isBlank() || !isSheetOpen(nodes)) return null
         val headingRect = sheetHeading(nodes)?.let { Rect().also { r -> it.getBoundsInScreen(r) } }
-        return nodes
-            .filter { node ->
-                !isEditable(node) &&
-                    nodeText(node).equals(model, ignoreCase = true) &&
-                    (headingRect == null ||
-                        Rect().also { node.getBoundsInScreen(it) }.top >= headingRect.bottom - 20)
-            }
-            .minByOrNull { node -> Rect().also { node.getBoundsInScreen(it) }.top }
+        val candidates = nodes.filter { node ->
+            !isEditable(node) && model in normalizeForMatch(nodeLabel(node))
+        }
+        if (candidates.isEmpty()) return null
+        val belowHeading = if (headingRect == null) candidates else candidates.filter { node ->
+            Rect().also { node.getBoundsInScreen(it) }.top >= headingRect.bottom - 20
+        }
+        val pool = belowHeading.ifEmpty { candidates }
+        return pool.minWithOrNull(
+            compareBy<AccessibilityNodeInfo> { nodeLabel(it).length }
+                .thenBy { Rect().also { r -> it.getBoundsInScreen(r) }.top }
+        )
     }
 
-    /** Tap koordinat baris pertama hasil search di bawah heading code. */
+    /**
+     * Tap koordinat baris model di daftar Top Code Models tanpa search:
+     * x=40% lebar, y di bawah heading dengan offset bergantian mengarah
+     * baris kedua setelah Max (model tujuan), lalu sedikit di atas/bawahnya.
+     * Keberhasilan tetap diverifikasi chip composer; bila chip menunjukkan
+     * model lain, PICK_MODEL membuka sheet lagi dan mencoba offset lain.
+     */
     private fun tapModelRowCoordinate(nodes: List<AccessibilityNodeInfo>, now: Long): Boolean {
         if (gestureInFlight) return false
         if (lastTapStep == step && now - lastTapAt < TAP_COOLDOWN_MS) return false
@@ -777,7 +764,9 @@ class ArenaAutoClickService : AccessibilityService() {
         } ?: return false
         val metrics = resources.displayMetrics
         val headingRect = Rect().also { heading.getBoundsInScreen(it) }
-        val y = headingRect.bottom + metrics.heightPixels * 0.06f
+        val offsets = listOf(0.11f, 0.085f, 0.135f, 0.06f)
+        val offset = offsets[(pickTapAttempt / 2) % offsets.size]
+        val y = headingRect.bottom + metrics.heightPixels * offset
         if (!gestureTap(metrics.widthPixels * 0.40f, y)) return false
         lastTapStep = step
         lastTapAt = now
