@@ -63,6 +63,7 @@ object ArenaAutoSession {
     }
 
     fun setStatus(context: Context, message: String) {
+        if (status == message) return
         status = message
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_STATUS, message).apply()
@@ -91,59 +92,129 @@ class ArenaAutoClickService : AccessibilityService() {
 
     private var step = Step.WAIT_COMPOSER
     private var stepDeadline = 0L
+    private var stepStartedAt = 0L
     private var lastRunAt = 0L
     private var sessionStartedAt = 0L
-    private var codeTabClickedAt = 0L
     private var codeTapAttempt = 0
     private var lastCodeStrategy = "belum dicoba"
+    private var lastGestureResult = "belum ada gesture"
+    private var gestureInFlight = false
+    private var gestureStartedAt = 0L
+    private var lastTapStep: Step? = null
+    private var lastTapAt = 0L
+    private var lastMarkers = "belum ada penanda"
+    private var searchTextSetFor = ""
+    private var fillAttempts = 0
+    private var lastFillAt = 0L
+    private var sendTapAt = 0L
+
+    // Bounds target terakhir per kunci langkah, untuk memastikan sheet/tab
+    // sudah berhenti bergerak (animasi naik) sebelum di-tap.
+    private val stableBounds = HashMap<String, Pair<Rect, Int>>()
+
+    // Halaman yang diam tidak selalu mengirim event aksesibilitas baru, dan
+    // Chrome bisa menahan/menggabungkan event. Tanpa polling, retry tap dan
+    // timeout hanya berjalan bila event kebetulan datang sehingga sesi bisa
+    // terlihat stuck. Polling hanya berjalan selama sesi di-arm; event
+    // aksesibilitas tetap dipakai sebagai pemicu tambahan/penyala polling.
+    private val pollHandler = Handler(Looper.getMainLooper())
+    private var polling = false
+    private val pollRunnable = object : Runnable {
+        override fun run() {
+            if (ArenaAutoSession.armedAt > 0L) {
+                processWindow()
+                pollHandler.postDelayed(this, POLL_INTERVAL_MS)
+            } else {
+                polling = false
+            }
+        }
+    }
+
+    private fun startPolling() {
+        if (polling) return
+        polling = true
+        pollHandler.removeCallbacks(pollRunnable)
+        pollHandler.post(pollRunnable)
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        startPolling()
+    }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        pollHandler.removeCallbacks(pollRunnable)
+        polling = false
+        return super.onUnbind(intent)
+    }
 
     override fun onInterrupt() = Unit
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val pkg = event?.packageName?.toString() ?: return
+        if (pkg !in CHROME_PACKAGES) return
+        startPolling()
+        processWindow()
+    }
+
+    private fun processWindow() {
         if (!ArenaAutoSession.isArmed) {
             if (ArenaAutoSession.armedAt > 0L) {
                 ArenaAutoSession.finish(this, "Sesi auto-klik kedaluwarsa (3 menit). Coba lagi dari app.")
             }
             return
         }
-        val pkg = event?.packageName?.toString() ?: return
-        if (pkg !in CHROME_PACKAGES) return
 
         val now = System.currentTimeMillis()
-        if (now - lastRunAt < 400L) return
+        if (now - lastRunAt < PROCESS_THROTTLE_MS) return
         lastRunAt = now
 
         if (sessionStartedAt != ArenaAutoSession.armedAt) {
             sessionStartedAt = ArenaAutoSession.armedAt
             step = Step.WAIT_COMPOSER
-            codeTabClickedAt = 0L
+            stepStartedAt = now
+            stepDeadline = now + STEP_TIMEOUT_MS
             codeTapAttempt = 0
             lastCodeStrategy = "belum dicoba"
-            stepDeadline = now + STEP_TIMEOUT_MS
+            lastGestureResult = "belum ada gesture"
+            gestureInFlight = false
+            lastTapStep = null
+            lastTapAt = 0L
+            lastMarkers = "belum ada penanda"
+            searchTextSetFor = ""
+            fillAttempts = 0
+            lastFillAt = 0L
+            sendTapAt = 0L
+            stableBounds.clear()
+        }
+        if (gestureInFlight && now - gestureStartedAt > GESTURE_STUCK_MS) {
+            // Callback hilang (mis. service di-restart sistem); jangan kunci
+            // sesi selamanya.
+            gestureInFlight = false
+            lastGestureResult = "gesture tanpa callback, dianggap selesai"
         }
         if (now > stepDeadline) {
-            if (step == Step.SELECT_CODE_MODE) {
-                fail("Tab mode code (</>) tidak terverifikasi terbuka (strategi terakhir: $lastCodeStrategy), jadi model tidak dipilih di mode teks. Pilih mode code + model manual di Chrome; blok prompt ada di clipboard.")
-            } else {
-                fail("Langkah ${step.name} timeout. Lanjutkan manual di Chrome; blok prompt ada di clipboard.")
-            }
+            fail(timeoutMessage())
             return
         }
 
         val root = rootInActiveWindow ?: return
+        if (root.packageName?.toString() !in CHROME_PACKAGES) return
         val nodes = flatten(root)
         if (!isArenaPage(nodes)) return
+        lastMarkers = describeMarkers(nodes)
 
         when (step) {
             Step.WAIT_COMPOSER -> {
-                if (findComposer(nodes) != null) {
-                    if (modelAlreadySelected(nodes)) {
+                when {
+                    findSearchField(nodes) != null ->
+                        goto(Step.SELECT_CODE_MODE, "Sheet model terbuka. Memilih mode code (</>) dulu...")
+                    findComposer(nodes) != null && modelAlreadySelected(nodes) ->
                         goto(Step.FILL, "Model sudah sesuai. Mengisi prompt...")
-                    } else {
+                    findComposer(nodes) != null ->
                         goto(Step.OPEN_MODEL, "Composer ketemu. Membuka pemilih model...")
-                    }
-                } else {
-                    ArenaAutoSession.setStatus(this, "Menunggu halaman arena.ai siap...")
+                    else ->
+                        ArenaAutoSession.setStatus(this, "Menunggu halaman arena.ai siap...")
                 }
             }
             Step.OPEN_MODEL -> {
@@ -151,9 +222,13 @@ class ArenaAutoClickService : AccessibilityService() {
                     goto(Step.SELECT_CODE_MODE, "Sheet model terbuka. Memilih mode code (</>) dulu...")
                     return
                 }
+                // Gesture-first: ACTION_CLICK pada node web Chrome bisa
+                // no-op diam-diam sambil mengembalikan true. Keberhasilan
+                // hanya diakui bila sheet benar-benar terbuka (poll
+                // berikutnya), bukan dari nilai balik klik/tap.
                 val button = findModelButton(nodes)
-                if (button != null && clickNode(button)) {
-                    goto(Step.SELECT_CODE_MODE, "Pemilih model diklik. Memilih mode code (</>) dulu...")
+                if (button != null && tapNode(button, "model-button", now)) {
+                    ArenaAutoSession.setStatus(this, "Tombol Model di-tap. Menunggu sheet terbuka...")
                 }
             }
             Step.SELECT_CODE_MODE -> {
@@ -162,12 +237,8 @@ class ArenaAutoClickService : AccessibilityService() {
                         goto(Step.SEARCH_MODEL, "Mode code aktif. Mencari model...")
                     findSearchField(nodes) == null && findComposer(nodes) != null ->
                         goto(Step.OPEN_MODEL, "Sheet model tertutup, membuka lagi...")
-                    codeTabClickedAt == 0L || now - codeTabClickedAt > CODE_TAB_RETRY_MS -> {
-                        // ACTION_CLICK saja terbukti tidak mengaktifkan tab
-                        // code di perangkat nyata; pakai gesture tap
-                        // sungguhan, bergantian tiga strategi tiap retry.
-                        if (tapCodeTab(nodes)) {
-                            codeTabClickedAt = now
+                    else -> {
+                        if (tapCodeTab(nodes, now)) {
                             ArenaAutoSession.setStatus(
                                 this,
                                 "Tab code (</>) di-tap ($lastCodeStrategy). Memverifikasi mode code..."
@@ -187,27 +258,44 @@ class ArenaAutoClickService : AccessibilityService() {
                     return
                 }
                 val search = findSearchField(nodes)
-                if (search != null && ArenaAutoSession.model.isNotBlank()) {
-                    if (nodeText(search) != ArenaAutoSession.model) {
-                        setNodeText(search, ArenaAutoSession.model)
+                when {
+                    search != null && ArenaAutoSession.model.isNotBlank() -> {
+                        if (nodeText(search) != ArenaAutoSession.model &&
+                            searchTextSetFor != ArenaAutoSession.model
+                        ) {
+                            // Fokuskan dulu dengan tap gesture, lalu SET_TEXT;
+                            // hasilnya diverifikasi dari munculnya baris model.
+                            tapNode(search, "search-field", now)
+                            if (setNodeText(search, ArenaAutoSession.model)) {
+                                searchTextSetFor = ArenaAutoSession.model
+                            }
+                            ArenaAutoSession.setStatus(
+                                this, "Mencari \"${ArenaAutoSession.model}\"..."
+                            )
+                        }
                     }
-                    goto(Step.PICK_MODEL, "Mencari \"${ArenaAutoSession.model}\"...")
-                } else if (search == null && findComposer(nodes) != null) {
-                    // Sheet belum terbuka; coba klik pemilih model lagi.
-                    goto(Step.OPEN_MODEL, "Sheet model belum terbuka, mencoba lagi...")
+                    search == null && findComposer(nodes) != null ->
+                        goto(Step.OPEN_MODEL, "Sheet model belum terbuka, mencoba lagi...")
                 }
             }
             Step.PICK_MODEL -> {
                 val target = findExactText(nodes, ArenaAutoSession.model)
                 when {
                     target != null && !isEditable(target) -> {
-                        if (clickNode(target)) {
-                            goto(Step.FILL, "Model dipilih. Mengisi prompt...")
+                        if (tapNode(target, "model-row", now)) {
+                            ArenaAutoSession.setStatus(
+                                this, "Model di-tap. Menunggu sheet tertutup..."
+                            )
                         }
                     }
-                    findComposer(nodes) != null && findSearchField(nodes) == null -> {
-                        // Sheet tertutup sendiri; anggap model terpilih.
-                        goto(Step.FILL, "Kembali ke composer. Mengisi prompt...")
+                    findSearchField(nodes) == null && findComposer(nodes) != null -> {
+                        // Postcondition: sheet tertutup. Pastikan chip mode
+                        // code + model benar-benar terpilih sebelum mengisi.
+                        if (modelAlreadySelected(nodes)) {
+                            goto(Step.FILL, "Model terpilih. Mengisi prompt...")
+                        } else {
+                            goto(Step.OPEN_MODEL, "Sheet tertutup tapi model belum sesuai, membuka lagi...")
+                        }
                     }
                 }
             }
@@ -220,28 +308,43 @@ class ArenaAutoClickService : AccessibilityService() {
                     return
                 }
                 if (isPasswordNode(composer)) {
-                    fail("Composer terdeteksi sebagai field password; berhenti demi keamanan.")
+                    fail("Composer terdeteksi sebagai field password; berhenti demi keamanan. ${diagnostics()}")
                     return
                 }
-                clickNode(composer)
-                val filled = setNodeText(composer, ArenaAutoSession.block) ||
-                    composer.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-                if (filled) {
+                if (composerContainsBlock(composer)) {
                     goto(Step.SEND, "Prompt terisi. Mencari tombol kirim...")
+                    return
+                }
+                if (now - lastFillAt >= TAP_COOLDOWN_MS) {
+                    lastFillAt = now
+                    tapNode(composer, "composer", now)
+                    val filled = setNodeText(composer, ArenaAutoSession.block) ||
+                        composer.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                    fillAttempts++
+                    ArenaAutoSession.setStatus(
+                        this,
+                        if (filled) "Prompt ditulis, memverifikasi isi composer..."
+                        else "Menulis prompt belum berhasil, mencoba lagi..."
+                    )
                 }
             }
             Step.SEND -> {
                 val composer = findComposer(nodes)
+                if (sendTapAt > 0L && composer != null && !composerContainsBlock(composer)) {
+                    // Postcondition terkirim: blok prompt hilang dari composer.
+                    ArenaAutoSession.finish(this, "Terkirim ke arena.ai. Cek hasilnya di Chrome.")
+                    return
+                }
                 val send = findSendButton(nodes, composer)
                 if (send == null) {
-                    // Beri waktu UI memunculkan tombol kirim, lalu menyerah manual.
-                    if (System.currentTimeMillis() > stepDeadline - STEP_TIMEOUT_MS + SEND_GRACE_MS) {
-                        fail("Prompt sudah terisi, tapi tombol kirim tidak yakin ketemu. Tekan kirim manual ya.")
+                    if (now - stepStartedAt > SEND_GRACE_MS && sendTapAt == 0L) {
+                        fail("Prompt sudah terisi, tapi tombol kirim tidak yakin ketemu. Tekan kirim manual ya. ${diagnostics()}")
                     }
                     return
                 }
-                if (clickNode(send)) {
-                    ArenaAutoSession.finish(this, "Terkirim ke arena.ai. Cek hasilnya di Chrome.")
+                if (tapNode(send, "send-button", now)) {
+                    sendTapAt = now
+                    ArenaAutoSession.setStatus(this, "Tombol kirim di-tap. Memverifikasi terkirim...")
                 }
             }
         }
@@ -249,12 +352,199 @@ class ArenaAutoClickService : AccessibilityService() {
 
     private fun goto(next: Step, message: String) {
         step = next
-        stepDeadline = System.currentTimeMillis() + STEP_TIMEOUT_MS
+        stepStartedAt = System.currentTimeMillis()
+        stepDeadline = stepStartedAt + STEP_TIMEOUT_MS
+        lastTapStep = null
+        lastTapAt = 0L
         ArenaAutoSession.setStatus(this, message)
     }
 
     private fun fail(message: String) {
         ArenaAutoSession.finish(this, message)
+    }
+
+    private fun timeoutMessage(): String =
+        if (step == Step.SELECT_CODE_MODE) {
+            "Tab mode code (</>) tidak terverifikasi terbuka (percobaan: $codeTapAttempt, " +
+                "strategi terakhir: $lastCodeStrategy), jadi model tidak dipilih di mode teks. " +
+                "Pilih mode code + model manual di Chrome; blok prompt ada di clipboard. ${diagnostics()}"
+        } else {
+            "Langkah ${step.name} timeout. Lanjutkan manual di Chrome; " +
+                "blok prompt ada di clipboard. ${diagnostics()}"
+        }
+
+    /** Penanda layar yang terdeteksi, tanpa menyimpan isi layar/prompt. */
+    private fun describeMarkers(nodes: List<AccessibilityNodeInfo>): String {
+        val marks = mutableListOf<String>()
+        if (findComposer(nodes) != null) marks += "composer"
+        if (findSearchField(nodes) != null) marks += "search-models"
+        if (isTextModeSheet(nodes)) marks += "top-text"
+        if (isCodeModeSheet(nodes)) marks += "top-code"
+        if (modelAlreadySelected(nodes)) marks += "chip-model-code"
+        return if (marks.isEmpty()) "tidak ada penanda" else marks.joinToString(",")
+    }
+
+    private fun diagnostics(): String =
+        "[langkah ${step.name}; penanda: $lastMarkers; gesture: $lastGestureResult]"
+
+    private fun composerContainsBlock(composer: AccessibilityNodeInfo): Boolean {
+        val block = ArenaAutoSession.block.trim()
+        if (block.isEmpty()) return false
+        val text = nodeText(composer)
+        if (text.isEmpty()) return false
+        val probe = block.take(48)
+        return text.contains(probe) || text.length >= block.length / 2
+    }
+
+    // --- tap gesture -----------------------------------------------------
+
+    /**
+     * Tap node dengan gesture sungguhan di tengah irisan bounds-nya dengan
+     * layar, setelah bounds stabil dalam 2 poll berurutan. Menghormati
+     * cooldown per langkah dan serialisasi gesture (gesture baru membatalkan
+     * gesture yang sedang berjalan). Mengembalikan true hanya bila gesture
+     * benar-benar di-dispatch; keberhasilan langkah tetap diverifikasi dari
+     * perubahan layar, bukan nilai balik ini.
+     */
+    private fun tapNode(node: AccessibilityNodeInfo, key: String, now: Long): Boolean {
+        if (gestureInFlight) return false
+        if (lastTapStep == step && now - lastTapAt < TAP_COOLDOWN_MS) return false
+        val rect = tapBounds(node) ?: return false
+        if (!boundsStable(key, rect)) return false
+        val center = visibleCenter(rect) ?: return false
+        if (!gestureTap(center.first, center.second)) return false
+        lastTapStep = step
+        lastTapAt = now
+        return true
+    }
+
+    /** Bounds yang di-tap: ancestor clickable bila masuk akal, else node. */
+    private fun tapBounds(node: AccessibilityNodeInfo): Rect? {
+        val nodeRect = Rect().also { node.getBoundsInScreen(it) }
+        val ancestor = clickableAncestor(node)
+        if (ancestor != null && ancestor !== node) {
+            val ancestorRect = Rect().also { ancestor.getBoundsInScreen(it) }
+            val metrics = resources.displayMetrics
+            // Ancestor sebesar sheet/container bukan target; pakai node.
+            if (!ancestorRect.isEmpty &&
+                ancestorRect.height() < metrics.heightPixels * 0.6 &&
+                ancestorRect.width() <= metrics.widthPixels
+            ) {
+                return ancestorRect
+            }
+        }
+        return if (nodeRect.isEmpty) null else nodeRect
+    }
+
+    private fun boundsStable(key: String, rect: Rect): Boolean {
+        val previous = stableBounds[key]
+        val count = if (previous != null && previous.first == rect) previous.second + 1 else 1
+        stableBounds[key] = Rect(rect) to count
+        return count >= 2
+    }
+
+    /** Tengah irisan bounds dengan layar; null bila tidak terlihat. */
+    private fun visibleCenter(rect: Rect): Pair<Float, Float>? {
+        val metrics = resources.displayMetrics
+        val visible = Rect(rect)
+        if (!visible.intersect(0, 0, metrics.widthPixels, metrics.heightPixels)) return null
+        if (visible.isEmpty) return null
+        return visible.exactCenterX() to visible.exactCenterY()
+    }
+
+    /**
+     * Tap tab kategori code "</>" di sheet model (tab kedua dari empat tab
+     * sejajar: teks, code, gambar, web, di bawah Search models + kotak Tip).
+     * Tiga strategi bergantian tiap percobaan, semuanya gesture tap:
+     *  (a) node berlabel "</>"/"code" (ancestor clickable-nya),
+     *  (b) heuristik baris tab (tab kedua),
+     *  (c) koordinat relatif: x=38% lebar layar, y tepat di atas teks
+     *      "Top Text Models" (baris tab berada persis di atasnya).
+     * Keberhasilan tetap hanya diakui bila "Top Code Models" muncul.
+     */
+    private fun tapCodeTab(nodes: List<AccessibilityNodeInfo>, now: Long): Boolean {
+        if (gestureInFlight) return false
+        if (lastTapStep == step && now - lastTapAt < TAP_COOLDOWN_MS) return false
+        val strategy = codeTapAttempt % 3
+        val tapped = when (strategy) {
+            0 -> {
+                lastCodeStrategy = "node berlabel"
+                findLabelledCodeTab(nodes)?.let { tapNode(it, "code-tab-label", now) } ?: false
+            }
+            1 -> {
+                lastCodeStrategy = "heuristik baris tab"
+                findTabRowCodeTab(nodes)?.let { tapNode(it, "code-tab-row", now) } ?: false
+            }
+            else -> {
+                lastCodeStrategy = "koordinat relatif"
+                val metrics = resources.displayMetrics
+                val heading = nodes.firstOrNull {
+                    "top text models" in nodeLabel(it).lowercase()
+                }
+                val y = if (heading != null) {
+                    Rect().also { heading.getBoundsInScreen(it) }.top -
+                        metrics.heightPixels * 0.04f
+                } else {
+                    val search = findSearchField(nodes)
+                    if (search == null) {
+                        null
+                    } else {
+                        Rect().also { search.getBoundsInScreen(it) }.bottom +
+                            metrics.heightPixels * 0.16f
+                    }
+                }
+                if (y == null) {
+                    false
+                } else if (gestureTap(metrics.widthPixels * 0.38f, y)) {
+                    lastTapStep = step
+                    lastTapAt = now
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        // Hanya percobaan yang benar-benar men-tap yang menggeser strategi;
+        // target yang belum ketemu/belum stabil dicoba lagi poll berikutnya.
+        if (tapped) codeTapAttempt++
+        return tapped
+    }
+
+    private fun gestureTap(x: Float, y: Float): Boolean {
+        if (gestureInFlight) return false
+        val metrics = resources.displayMetrics
+        if (x <= 0f || y <= 0f || x >= metrics.widthPixels || y >= metrics.heightPixels) {
+            lastGestureResult = "koordinat di luar layar"
+            return false
+        }
+        // Stroke satu titik 80ms: tap sungguhan tanpa gerakan.
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 80L))
+            .build()
+        lastGestureResult = "gesture dikirim, menunggu hasil"
+        gestureInFlight = true
+        gestureStartedAt = System.currentTimeMillis()
+        val dispatched = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    gestureInFlight = false
+                    lastGestureResult = "gesture selesai"
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    gestureInFlight = false
+                    lastGestureResult = "gesture dibatalkan sistem"
+                }
+            },
+            pollHandler
+        )
+        if (!dispatched) {
+            gestureInFlight = false
+            lastGestureResult = "dispatch gesture ditolak"
+        }
+        return dispatched
     }
 
     // --- pencocokan node -------------------------------------------------
@@ -332,71 +622,6 @@ class ArenaAutoClickService : AccessibilityService() {
 
     private fun isTextModeSheet(nodes: List<AccessibilityNodeInfo>): Boolean =
         nodes.any { "top text models" in nodeLabel(it).lowercase() }
-
-    /**
-     * Tap tab kategori code "</>" di sheet model (tab kedua dari empat tab
-     * sejajar: teks, code, gambar, web, di bawah Search models + kotak Tip).
-     * Tiga strategi bergantian tiap retry, semuanya gesture tap sungguhan
-     * di titik tengah target:
-     *  (a) node berlabel "</>"/"code",
-     *  (b) heuristik baris tab (tab kedua),
-     *  (c) koordinat relatif: x=38% lebar layar, y tepat di atas teks
-     *      "Top Text Models" (baris tab berada persis di atasnya).
-     * Keberhasilan tetap hanya diakui bila "Top Code Models" muncul.
-     */
-    private fun tapCodeTab(nodes: List<AccessibilityNodeInfo>): Boolean {
-        val strategy = codeTapAttempt % 3
-        codeTapAttempt++
-        val tapped = when (strategy) {
-            0 -> {
-                lastCodeStrategy = "node berlabel"
-                findLabelledCodeTab(nodes)?.let { gestureTapNode(it) } ?: false
-            }
-            1 -> {
-                lastCodeStrategy = "heuristik baris tab"
-                findTabRowCodeTab(nodes)?.let { gestureTapNode(it) } ?: false
-            }
-            else -> {
-                lastCodeStrategy = "koordinat relatif"
-                val metrics = resources.displayMetrics
-                val heading = nodes.firstOrNull {
-                    "top text models" in nodeLabel(it).lowercase()
-                }
-                val y = if (heading != null) {
-                    Rect().also { heading.getBoundsInScreen(it) }.top -
-                        metrics.heightPixels * 0.04f
-                } else {
-                    val search = findSearchField(nodes) ?: return false
-                    Rect().also { search.getBoundsInScreen(it) }.bottom +
-                        metrics.heightPixels * 0.16f
-                }
-                gestureTap(metrics.widthPixels * 0.38f, y)
-            }
-        }
-        // Strategi yang targetnya tidak ketemu jangan membuang satu siklus
-        // retry penuh; langsung coba strategi berikutnya di event berikut.
-        if (!tapped) codeTabClickedAt = 0L
-        return tapped
-    }
-
-    private fun gestureTapNode(node: AccessibilityNodeInfo): Boolean {
-        var rect = Rect().also { node.getBoundsInScreen(it) }
-        if (rect.isEmpty) {
-            val ancestor = clickableAncestor(node) ?: return false
-            rect = Rect().also { ancestor.getBoundsInScreen(it) }
-            if (rect.isEmpty) return false
-        }
-        return gestureTap(rect.exactCenterX(), rect.exactCenterY())
-    }
-
-    private fun gestureTap(x: Float, y: Float): Boolean {
-        if (x <= 0f || y <= 0f) return false
-        val path = Path().apply { moveTo(x, y) }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 80L))
-            .build()
-        return dispatchGesture(gesture, null, null)
-    }
 
     private fun findLabelledCodeTab(
         nodes: List<AccessibilityNodeInfo>
@@ -500,11 +725,6 @@ class ArenaAutoClickService : AccessibilityService() {
         return null
     }
 
-    private fun clickNode(node: AccessibilityNodeInfo): Boolean {
-        val target = clickableAncestor(node) ?: node
-        return target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-    }
-
     private fun setNodeText(node: AccessibilityNodeInfo, text: String): Boolean {
         if (isPasswordNode(node)) return false
         node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
@@ -519,7 +739,10 @@ class ArenaAutoClickService : AccessibilityService() {
     companion object {
         private const val STEP_TIMEOUT_MS = 25_000L
         private const val SEND_GRACE_MS = 8_000L
-        private const val CODE_TAB_RETRY_MS = 3_000L
+        private const val POLL_INTERVAL_MS = 300L
+        private const val PROCESS_THROTTLE_MS = 200L
+        private const val TAP_COOLDOWN_MS = 1_200L
+        private const val GESTURE_STUCK_MS = 2_000L
         private const val MAX_NODES = 900
         private val CHROME_PACKAGES = setOf(
             "com.android.chrome",
