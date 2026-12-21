@@ -107,6 +107,8 @@ class ArenaAutoClickService : AccessibilityService() {
     private var fillAttempts = 0
     private var lastFillAt = 0L
     private var sendTapAt = 0L
+    private var pickTapAttempt = 0
+    private var keyboardBackAt = 0L
 
     // Bounds target terakhir per kunci langkah, untuk memastikan sheet/tab
     // sudah berhenti bergerak (animasi naik) sebelum di-tap.
@@ -185,6 +187,8 @@ class ArenaAutoClickService : AccessibilityService() {
             fillAttempts = 0
             lastFillAt = 0L
             sendTapAt = 0L
+            pickTapAttempt = 0
+            keyboardBackAt = 0L
             stableBounds.clear()
         }
         if (gestureInFlight && now - gestureStartedAt > GESTURE_STUCK_MS) {
@@ -252,8 +256,11 @@ class ArenaAutoClickService : AccessibilityService() {
                     goto(Step.SELECT_CODE_MODE, "Masih mode teks. Memilih mode code (</>) dulu...")
                     return
                 }
-                val target = findExactText(nodes, ArenaAutoSession.model)
-                if (target != null && !isEditable(target)) {
+                // Baris model harus node non-editable di bawah heading.
+                // findExactText saja menemukan kotak search itu sendiri
+                // (teksnya persis nama model setelah diisi) sehingga
+                // langkah ini berputar tanpa kemajuan sampai timeout.
+                if (findModelRow(nodes) != null) {
                     goto(Step.PICK_MODEL, "Model ketemu di daftar. Memilih...")
                     return
                 }
@@ -263,14 +270,19 @@ class ArenaAutoClickService : AccessibilityService() {
                         if (nodeText(search) != ArenaAutoSession.model &&
                             searchTextSetFor != ArenaAutoSession.model
                         ) {
-                            // Fokuskan dulu dengan tap gesture, lalu SET_TEXT;
-                            // hasilnya diverifikasi dari munculnya baris model.
+                            // Isi search sekali, lalu tunggu baris model
+                            // muncul; jangan goto berputar yang me-reset
+                            // deadline tanpa kemajuan.
                             tapNode(search, "search-field", now)
                             if (setNodeText(search, ArenaAutoSession.model)) {
                                 searchTextSetFor = ArenaAutoSession.model
                             }
                             ArenaAutoSession.setStatus(
                                 this, "Mencari \"${ArenaAutoSession.model}\"..."
+                            )
+                        } else {
+                            ArenaAutoSession.setStatus(
+                                this, "Search terisi. Menunggu baris model muncul..."
                             )
                         }
                     }
@@ -281,15 +293,8 @@ class ArenaAutoClickService : AccessibilityService() {
                 }
             }
             Step.PICK_MODEL -> {
-                val target = findExactText(nodes, ArenaAutoSession.model)
+                val row = findModelRow(nodes)
                 when {
-                    target != null && !isEditable(target) -> {
-                        if (tapNode(target, "model-row", now)) {
-                            ArenaAutoSession.setStatus(
-                                this, "Model di-tap. Menunggu sheet tertutup..."
-                            )
-                        }
-                    }
                     !isSheetOpen(nodes) && findComposer(nodes) != null -> {
                         // Postcondition: sheet tertutup. Pastikan chip mode
                         // code + model benar-benar terpilih sebelum mengisi.
@@ -297,6 +302,25 @@ class ArenaAutoClickService : AccessibilityService() {
                             goto(Step.FILL, "Model terpilih. Mengisi prompt...")
                         } else {
                             goto(Step.OPEN_MODEL, "Sheet tertutup tapi model belum sesuai, membuka lagi...")
+                        }
+                    }
+                    row != null && pickTapAttempt % 2 == 0 -> {
+                        if (tapNode(row, "model-row", now)) {
+                            pickTapAttempt++
+                            ArenaAutoSession.setStatus(
+                                this, "Baris model di-tap. Menunggu sheet tertutup..."
+                            )
+                        }
+                    }
+                    isCodeModeSheet(nodes) -> {
+                        // Fallback koordinat baris pertama hasil search:
+                        // x=40% lebar, y tepat di bawah heading Top Code
+                        // Models. Bergantian dengan tap node baris.
+                        if (tapModelRowCoordinate(nodes, now)) {
+                            pickTapAttempt++
+                            ArenaAutoSession.setStatus(
+                                this, "Baris model di-tap (koordinat). Menunggu sheet tertutup..."
+                            )
                         }
                     }
                 }
@@ -309,6 +333,7 @@ class ArenaAutoClickService : AccessibilityService() {
                     return
                 }
                 val composer = findComposer(nodes) ?: return
+                if (maybeHideKeyboard(composer, now)) return
                 if (isPasswordNode(composer)) {
                     fail("Composer terdeteksi sebagai field password; berhenti demi keamanan. ${diagnostics()}")
                     return
@@ -337,6 +362,7 @@ class ArenaAutoClickService : AccessibilityService() {
                     ArenaAutoSession.finish(this, "Terkirim ke arena.ai. Cek hasilnya di Chrome.")
                     return
                 }
+                if (composer != null && maybeHideKeyboard(composer, now)) return
                 val send = findSendButton(nodes, composer)
                 if (send == null) {
                     if (now - stepStartedAt > SEND_GRACE_MS && sendTapAt == 0L) {
@@ -353,6 +379,12 @@ class ArenaAutoClickService : AccessibilityService() {
     }
 
     private fun goto(next: Step, message: String) {
+        // Goto ke langkah yang sama tidak boleh memperpanjang deadline:
+        // itu menyembunyikan macet tanpa kemajuan.
+        if (next == step) {
+            ArenaAutoSession.setStatus(this, message)
+            return
+        }
         step = next
         stepStartedAt = System.currentTimeMillis()
         stepDeadline = stepStartedAt + STEP_TIMEOUT_MS
@@ -382,6 +414,7 @@ class ArenaAutoClickService : AccessibilityService() {
         if (findSearchField(nodes) != null) marks += "search-models"
         if (isTextModeSheet(nodes)) marks += "top-text"
         if (isCodeModeSheet(nodes)) marks += "top-code"
+        if (findModelRow(nodes) != null) marks += "model-row"
         if (modelAlreadySelected(nodes)) marks += "chip-model-code"
         return if (marks.isEmpty()) "tidak ada penanda" else marks.joinToString(",")
     }
@@ -716,6 +749,61 @@ class ArenaAutoClickService : AccessibilityService() {
             .getOrNull(1)
     }
 
+    /**
+     * Baris model di sheet: teks persis nama model, TIDAK editable (kotak
+     * search yang sudah terisi nama model juga cocok teksnya), dan berada
+     * di bawah heading Top Code/Text Models bila heading terdeteksi.
+     */
+    private fun findModelRow(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
+        val model = ArenaAutoSession.model
+        if (model.isBlank() || !isSheetOpen(nodes)) return null
+        val headingRect = sheetHeading(nodes)?.let { Rect().also { r -> it.getBoundsInScreen(r) } }
+        return nodes
+            .filter { node ->
+                !isEditable(node) &&
+                    nodeText(node).equals(model, ignoreCase = true) &&
+                    (headingRect == null ||
+                        Rect().also { node.getBoundsInScreen(it) }.top >= headingRect.bottom - 20)
+            }
+            .minByOrNull { node -> Rect().also { node.getBoundsInScreen(it) }.top }
+    }
+
+    /** Tap koordinat baris pertama hasil search di bawah heading code. */
+    private fun tapModelRowCoordinate(nodes: List<AccessibilityNodeInfo>, now: Long): Boolean {
+        if (gestureInFlight) return false
+        if (lastTapStep == step && now - lastTapAt < TAP_COOLDOWN_MS) return false
+        val heading = nodes.firstOrNull {
+            "top code models" in nodeLabel(it).lowercase()
+        } ?: return false
+        val metrics = resources.displayMetrics
+        val headingRect = Rect().also { heading.getBoundsInScreen(it) }
+        val y = headingRect.bottom + metrics.heightPixels * 0.06f
+        if (!gestureTap(metrics.widthPixels * 0.40f, y)) return false
+        lastTapStep = step
+        lastTapAt = now
+        return true
+    }
+
+    /**
+     * Keyboard dari kotak search bisa tetap terbuka setelah sheet tertutup
+     * dan menutupi composer/tombol kirim. Bila composer berada jauh di
+     * bawah layar (tertutup keyboard), tekan BACK sekali per cooldown
+     * untuk menyembunyikan keyboard. BACK saat keyboard terbuka tidak
+     * keluar halaman; syarat posisi composer menjaga agar BACK tidak
+     * ditekan saat keyboard sebenarnya sudah tertutup.
+     */
+    private fun maybeHideKeyboard(composer: AccessibilityNodeInfo, now: Long): Boolean {
+        val metrics = resources.displayMetrics
+        val rect = Rect().also { composer.getBoundsInScreen(it) }
+        val obscured = rect.centerY() > metrics.heightPixels * 0.62f
+        if (!obscured) return false
+        if (now - keyboardBackAt < KEYBOARD_BACK_COOLDOWN_MS) return true
+        keyboardBackAt = now
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        ArenaAutoSession.setStatus(this, "Menutup keyboard agar composer terlihat...")
+        return true
+    }
+
     private fun findModelButton(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
         findExactText(nodes, "Model")?.let { return it }
         val hints = listOf("claude", "sonnet", "gpt", "gemini", "mimo", "kimi", "max")
@@ -796,6 +884,7 @@ class ArenaAutoClickService : AccessibilityService() {
         private const val PROCESS_THROTTLE_MS = 200L
         private const val TAP_COOLDOWN_MS = 1_200L
         private const val GESTURE_STUCK_MS = 2_000L
+        private const val KEYBOARD_BACK_COOLDOWN_MS = 3_000L
         private const val MAX_NODES = 900
         private val CHROME_PACKAGES = setOf(
             "com.android.chrome",
