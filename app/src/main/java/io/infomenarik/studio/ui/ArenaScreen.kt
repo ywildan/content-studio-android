@@ -1,7 +1,6 @@
 package io.infomenarik.studio.ui
 
 import android.annotation.SuppressLint
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Handler
@@ -33,18 +32,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.runtime.LaunchedEffect
 import io.infomenarik.studio.StudioViewModel
-import io.infomenarik.studio.auto.ArenaAutoSession
 import io.infomenarik.studio.util.buildArenaBlock
-import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 class StudioBridge(private val onMessage: (String) -> Unit) {
@@ -111,7 +106,7 @@ fun ArenaScreen(viewModel: StudioViewModel, modifier: Modifier) {
 
     fun openInChrome() {
         runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalizeArenaUrl(arenaUrl))))
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(arenaUrl)))
         }
     }
 
@@ -139,16 +134,6 @@ fun ArenaScreen(viewModel: StudioViewModel, modifier: Modifier) {
             )
         }
 
-        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-            ArenaAutoClickControls(
-                block = block,
-                arenaUrl = arenaUrl,
-                arenaModel = appSettings.arenaModel,
-                notify = { viewModel.notify(it) }
-            )
-        }
-
-        Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -156,7 +141,7 @@ fun ArenaScreen(viewModel: StudioViewModel, modifier: Modifier) {
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             PrimaryButton(
-                text = "Isi & Kirim (WebView)",
+                text = "Isi & Kirim",
                 onClick = { sendToArena() },
                 modifier = Modifier.weight(1f),
                 enabled = block.isNotBlank()
@@ -204,127 +189,6 @@ fun ArenaScreen(viewModel: StudioViewModel, modifier: Modifier) {
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-        )
-    }
-}
-
-
-/**
- * Arm sesi auto-klik dan buka arena.ai di Chrome. Dipakai tombol manual
- * maupun mode auto V2. Pemanggil memastikan aksesibilitas aktif dan blok
- * tidak kosong.
- */
-fun startArenaAutoSend(
-    context: Context,
-    clipboard: ClipboardManager,
-    block: String,
-    arenaUrl: String,
-    arenaModel: String,
-    notify: (String) -> Unit
-) {
-    clipboard.setText(AnnotatedString(block))
-    ArenaAutoSession.arm(context, block, arenaModel)
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(normalizeArenaUrl(arenaUrl))).apply {
-        setPackage("com.android.chrome")
-    }
-    runCatching { context.startActivity(intent) }
-        .onFailure {
-            runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalizeArenaUrl(arenaUrl))))
-            }.onFailure {
-                ArenaAutoSession.cancel(context, "Chrome tidak bisa dibuka.")
-                notify("Chrome tidak bisa dibuka.")
-            }
-        }
-}
-
-@Composable
-fun ArenaAutoClickControls(
-    block: String,
-    arenaUrl: String,
-    arenaModel: String,
-    notify: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
-    var autoStatus by remember { mutableStateOf(ArenaAutoSession.lastStatus(context)) }
-    var serviceEnabled by remember { mutableStateOf(ArenaAutoSession.isServiceEnabled(context)) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            serviceEnabled = ArenaAutoSession.isServiceEnabled(context)
-            autoStatus = ArenaAutoSession.lastStatus(context)
-            delay(1000)
-        }
-    }
-
-    fun openAccessibilitySettings() {
-        runCatching {
-            context.startActivity(
-                Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
-            )
-        }.onFailure { notify("Pengaturan Aksesibilitas tidak bisa dibuka.") }
-    }
-
-    fun sendViaChromeAuto() {
-        if (block.isBlank()) {
-            notify("Blok arena masih kosong.")
-            return
-        }
-        if (!ArenaAutoSession.isServiceEnabled(context)) {
-            notify("Aktifkan dulu layanan aksesibilitas Content Studio.")
-            openAccessibilitySettings()
-            return
-        }
-        startArenaAutoSend(context, clipboard, block, arenaUrl, arenaModel, notify)
-        autoStatus = ArenaAutoSession.lastStatus(context)
-    }
-
-    Column(modifier = modifier) {
-        PrimaryButton(
-            text = "Kirim otomatis via Chrome",
-            onClick = { sendViaChromeAuto() },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = block.isNotBlank()
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            if (serviceEnabled) {
-                "Aksesibilitas aktif. App membuka arena.ai di Chrome (sudah login Google), " +
-                    "memilih model $arenaModel, mengisi prompt, lalu mengirim. " +
-                    "Izin hanya dipakai selama sesi ini (maks 3 menit)."
-            } else {
-                "Perlu izin aksesibilitas sekali: aktifkan \"Content Studio — auto-klik Arena\" " +
-                    "di Pengaturan Aksesibilitas. Izin hanya dipakai saat sesi kirim otomatis " +
-                    "di arena.ai lewat Chrome."
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = StudioColors.Muted
-        )
-        Spacer(Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecondaryButton(
-                text = "Pengaturan Aksesibilitas",
-                onClick = { openAccessibilitySettings() },
-                modifier = Modifier.weight(1f)
-            )
-            SecondaryButton(
-                text = "Batalkan sesi",
-                onClick = {
-                    ArenaAutoSession.cancel(context)
-                    autoStatus = ArenaAutoSession.lastStatus(context)
-                },
-                modifier = Modifier.weight(1f),
-                enabled = ArenaAutoSession.isArmed
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            autoStatus,
-            style = MaterialTheme.typography.bodySmall,
-            color = StudioColors.Muted,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis
         )
     }
 }

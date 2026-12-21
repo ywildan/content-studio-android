@@ -63,10 +63,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.infomenarik.studio.StudioViewModel
-import io.infomenarik.studio.auto.ArenaAutoSession
 import io.infomenarik.studio.data.AutoFlowState
 import io.infomenarik.studio.data.RouterPhase
-import io.infomenarik.studio.util.buildArenaBlock
 import io.infomenarik.studio.util.buildLinkMessage
 import kotlinx.coroutines.delay
 
@@ -98,44 +96,6 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
 
     val autoReady = settings.autoPromptDrop && settings.promptDropSyncKey.isNotBlank()
     val transitional = routerState.phase == RouterPhase.CHECKING || routerState.phase == RouterPhase.IDLE
-
-    // Mode auto V2: hasil arena BARU yang siap saat layar ini terbuka
-    // langsung dikirim otomatis via Chrome bila setting aktif. Hasil lama
-    // yang sudah ada saat layar dibuka tidak dipicu (tombol manual tetap
-    // ada), dan hasil yang sama tidak dipicu berulang.
-    val latest = viewModel.projects.firstOrNull { it.arenaLink.isNotBlank() }
-    val latestKey = latest?.let { "${it.id}|${it.arenaLink}" }
-    val initialLatestKey = remember { latestKey }
-    var autoTriggeredKey by remember { mutableStateOf<String?>(null) }
-    var autoWaitingAccessibility by remember { mutableStateOf(false) }
-    LaunchedEffect(latestKey, settings.v2AutoSendChrome) {
-        autoWaitingAccessibility = false
-        if (!settings.v2AutoSendChrome || latest == null || latestKey == null ||
-            latestKey == initialLatestKey || latestKey == autoTriggeredKey
-        ) {
-            return@LaunchedEffect
-        }
-        val block = buildArenaBlock(latest.voLink, latest.masterPrompt)
-        if (block.isBlank()) return@LaunchedEffect
-        while (true) {
-            if (ArenaAutoSession.isServiceEnabled(context)) {
-                autoTriggeredKey = latestKey
-                autoWaitingAccessibility = false
-                startArenaAutoSend(
-                    context, clipboard, block,
-                    settings.arenaUrl, settings.arenaModel
-                ) { viewModel.notify(it) }
-                break
-            }
-            if (!autoWaitingAccessibility) {
-                autoWaitingAccessibility = true
-                viewModel.notify(
-                    "Mode auto V2 menunggu aksesibilitas Content Studio diaktifkan."
-                )
-            }
-            delay(2000)
-        }
-    }
 
     Column(
         modifier = modifier
@@ -255,6 +215,7 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
 
         Spacer(Modifier.height(12.dp))
 
+        val latest = viewModel.projects.firstOrNull { it.arenaLink.isNotBlank() }
         if (latest != null) {
             val sendText = buildLinkMessage(latest.arenaLink, settings.linkSuffix)
             SectionCard {
@@ -286,32 +247,6 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
                             openArenaInChrome(context, settings.arenaUrl)
                         },
                         modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                ArenaAutoClickControls(
-                    block = buildArenaBlock(latest.voLink, latest.masterPrompt),
-                    arenaUrl = settings.arenaUrl,
-                    arenaModel = settings.arenaModel,
-                    notify = { viewModel.notify(it) }
-                )
-                if (settings.v2AutoSendChrome) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        if (autoWaitingAccessibility) {
-                            "Mode auto V2 aktif, menunggu aksesibilitas Content Studio " +
-                                "diaktifkan. Aktifkan lalu kiriman berjalan sendiri, " +
-                                "atau pakai tombol manual di atas."
-                        } else {
-                            "Mode auto V2 aktif: hasil arena baru langsung dikirim " +
-                                "otomatis via Chrome begitu siap."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (autoWaitingAccessibility) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            StudioColors.Muted
-                        }
                     )
                 }
             }
@@ -539,16 +474,6 @@ private fun AutoProgressDialog(
                                     openArenaInChrome(context, arenaUrl)
                                 },
                                 modifier = Modifier.weight(1f)
-                            )
-                        }
-                        val flowProject = viewModel.projects.firstOrNull { it.id == flow.projectId }
-                        if (flowProject != null) {
-                            Spacer(Modifier.height(10.dp))
-                            ArenaAutoClickControls(
-                                block = buildArenaBlock(flowProject.voLink, flowProject.masterPrompt),
-                                arenaUrl = arenaUrl,
-                                arenaModel = viewModel.settings.arenaModel,
-                                notify = { viewModel.notify(it) }
                             )
                         }
                         flow.telegramStatus?.let { status ->
