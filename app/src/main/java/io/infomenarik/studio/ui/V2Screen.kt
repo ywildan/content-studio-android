@@ -65,6 +65,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.infomenarik.studio.StudioViewModel
 import io.infomenarik.studio.data.AutoFlowState
 import io.infomenarik.studio.data.RouterPhase
+import io.infomenarik.studio.util.buildArenaBlock
 import io.infomenarik.studio.util.buildLinkMessage
 import kotlinx.coroutines.delay
 
@@ -249,6 +250,13 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
                         modifier = Modifier.weight(1f)
                     )
                 }
+                Spacer(Modifier.height(10.dp))
+                ArenaAutoClickControls(
+                    block = buildArenaBlock(latest.voLink, latest.masterPrompt),
+                    arenaUrl = settings.arenaUrl,
+                    arenaModel = settings.arenaModel,
+                    notify = { viewModel.notify(it) }
+                )
             }
             Spacer(Modifier.height(24.dp))
         } else {
@@ -474,6 +482,16 @@ private fun AutoProgressDialog(
                                     openArenaInChrome(context, arenaUrl)
                                 },
                                 modifier = Modifier.weight(1f)
+                            )
+                        }
+                        val flowProject = viewModel.projects.firstOrNull { it.id == flow.projectId }
+                        if (flowProject != null) {
+                            Spacer(Modifier.height(10.dp))
+                            ArenaAutoClickControls(
+                                block = buildArenaBlock(flowProject.voLink, flowProject.masterPrompt),
+                                arenaUrl = arenaUrl,
+                                arenaModel = viewModel.settings.arenaModel,
+                                notify = { viewModel.notify(it) }
                             )
                         }
                         flow.telegramStatus?.let { status ->
