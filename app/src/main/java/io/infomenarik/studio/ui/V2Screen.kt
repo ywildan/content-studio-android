@@ -276,7 +276,7 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
                                 if (job.status == "failed" && job.error.isNotBlank()) " — ${job.error}" else "",
                             style = MaterialTheme.typography.bodySmall,
                             color = when (job.status) {
-                                "done" -> StudioColors.Lime
+                                "done", "uploaded" -> StudioColors.Lime
                                 "failed", "cancelled" -> MaterialTheme.colorScheme.error
                                 else -> StudioColors.Amber
                             }
@@ -599,7 +599,8 @@ private fun StaggerReveal(visible: Boolean, order: Int, content: @Composable () 
 private fun agyStatusLabel(status: String): String = when (status) {
     "waiting" -> "menunggu agy"
     "processing" -> "sedang dikerjakan agy"
-    "done" -> "selesai"
+    "done" -> "selesai, belum di-upload"
+    "uploaded" -> "sudah di-upload"
     "failed" -> "gagal"
     "cancelled" -> "dibatalkan"
     else -> status.ifBlank { "menunggu agy" }
