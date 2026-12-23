@@ -70,6 +70,7 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
     var showTelegramToken by remember { mutableStateOf(false) }
     var linkSuffix by remember { mutableStateOf(initial.linkSuffix) }
     var autoCleanAudio by remember { mutableStateOf(initial.autoCleanAudio) }
+    var deliveryMode by remember { mutableStateOf(initial.deliveryMode) }
 
     fun draft() = AppSettings(
         routerBase = routerBase,
@@ -90,7 +91,8 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
         telegramBotToken = telegramBotToken.trim(),
         telegramChatId = telegramChatId.trim(),
         linkSuffix = linkSuffix.trim(),
-        autoCleanAudio = autoCleanAudio
+        autoCleanAudio = autoCleanAudio,
+        deliveryMode = deliveryMode
     )
 
     val latestDraft = rememberUpdatedState(draft())
@@ -287,6 +289,31 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
             Spacer(Modifier.height(8.dp))
             Text(
                 "V1 = tampilan lengkap 4 tahap seperti sekarang. V2 = tampilan simpel; saat entri baru dari neuraly masuk, muncul popup progres sampai link arena siap dengan tombol Salin link + Buka arena.ai.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        SectionCard {
+            FieldLabel("Mode Pengiriman Video")
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                if (deliveryMode == "arena") {
+                    PrimaryButton("Mode 1 · Arena", { deliveryMode = "arena" }, Modifier.weight(1f))
+                } else {
+                    SecondaryButton("Mode 1 · Arena", { deliveryMode = "arena" }, Modifier.weight(1f))
+                }
+                if (deliveryMode == "agy") {
+                    PrimaryButton("Mode 2 · Agy", { deliveryMode = "agy" }, Modifier.weight(1f))
+                } else {
+                    SecondaryButton("Mode 2 · Agy", { deliveryMode = "agy" }, Modifier.weight(1f))
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Mode 1 seperti sekarang: selesai auto, link arena siap dikirim ke arena.ai. Mode 2: link arena tetap dibuat dan tombol Buka arena.ai tetap ada, tapi job juga dititipkan ke antrean agy — chat agy \"cek job\" untuk mengerjakannya, hasil masuk Telegram dan tampil di V2. Satu video agy memakai limit mingguan cukup besar, pakai seperlunya.",
                 style = MaterialTheme.typography.bodySmall,
                 color = StudioColors.Muted
             )
@@ -547,7 +574,8 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
                         telegramBotToken = telegramBotToken.trim(),
                         telegramChatId = telegramChatId.trim(),
                         linkSuffix = linkSuffix.trim(),
-                        autoCleanAudio = autoCleanAudio
+                        autoCleanAudio = autoCleanAudio,
+                        deliveryMode = deliveryMode
                     )
                 )
             },

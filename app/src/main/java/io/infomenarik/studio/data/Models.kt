@@ -25,6 +25,7 @@ data class Project(
     val transcriptTextHash: String = "",
     val arenaLink: String = "",
     val arenaLinkHash: String = "",
+    val agyJobId: String = "",
     val stage: Int = 1
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
@@ -49,6 +50,7 @@ data class Project(
         put("transcriptTextHash", transcriptTextHash)
         put("arenaLink", arenaLink)
         put("arenaLinkHash", arenaLinkHash)
+        put("agyJobId", agyJobId)
         put("stage", stage)
     }
 
@@ -75,6 +77,7 @@ data class Project(
             transcriptTextHash = json.optString("transcriptTextHash"),
             arenaLink = json.optString("arenaLink"),
             arenaLinkHash = json.optString("arenaLinkHash"),
+            agyJobId = json.optString("agyJobId"),
             stage = json.optInt("stage", 1)
         )
     }

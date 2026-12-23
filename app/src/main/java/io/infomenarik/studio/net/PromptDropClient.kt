@@ -7,6 +7,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -31,6 +32,15 @@ data class PromptDropContent(
 data class PromptDropUpload(
     val link: String,
     val bytes: Long
+)
+
+data class AgyJob(
+    val id: String,
+    val title: String,
+    val status: String,
+    val createdAt: String,
+    val resultLinks: List<String>,
+    val error: String
 )
 
 class PromptDropClient {
@@ -121,6 +131,71 @@ class PromptDropClient {
             }
             PromptDropUpload(link = link, bytes = obj.optLong("bytes", file.length()))
         }
+    }
+
+    /** Menitipkan job video ke antrean agy di PromptDrop (Mode 2). */
+    suspend fun createJob(
+        baseUrl: String,
+        syncKey: String,
+        title: String,
+        block: String,
+        voLink: String,
+        transcriptLink: String
+    ): AgyJob = withContext(Dispatchers.IO) {
+        val base = Http.normalizeBase(baseUrl)
+        if (base.isBlank()) throw IOException("URL PromptDrop belum diisi.")
+        val payload = JSONObject()
+            .put("title", title)
+            .put("block", block)
+            .put("vo_link", voLink)
+            .put("transcript_link", transcriptLink)
+            .put("source", "apk-mode2")
+        val request = Request.Builder()
+            .url("$base/api/jobs")
+            .header("x-prompt-key", syncKey.trim())
+            .header("User-Agent", Http.UA)
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        executeJson(request) { obj -> parseJob(obj.optJSONObject("job")) }
+    }
+
+    suspend fun listJobs(baseUrl: String, syncKey: String): List<AgyJob> =
+        withContext(Dispatchers.IO) {
+            val base = Http.normalizeBase(baseUrl)
+            if (base.isBlank()) throw IOException("URL PromptDrop belum diisi.")
+            val request = Request.Builder()
+                .url("$base/api/jobs")
+                .header("x-prompt-key", syncKey.trim())
+                .header("User-Agent", Http.UA)
+                .get()
+                .build()
+            executeJson(request) { obj ->
+                val array = obj.optJSONArray("jobs") ?: JSONArray()
+                buildList {
+                    for (index in 0 until array.length()) {
+                        val item = array.optJSONObject(index) ?: continue
+                        add(parseJob(item))
+                    }
+                }
+            }
+        }
+
+    private fun parseJob(obj: JSONObject?): AgyJob {
+        if (obj == null) throw IOException("Respons job PromptDrop tidak valid.")
+        val links = obj.optJSONArray("resultLinks") ?: JSONArray()
+        return AgyJob(
+            id = obj.optString("id"),
+            title = obj.optString("title"),
+            status = obj.optString("status"),
+            createdAt = obj.optString("createdAt"),
+            resultLinks = buildList {
+                for (index in 0 until links.length()) {
+                    val link = links.optString(index).trim()
+                    if (link.isNotBlank()) add(link)
+                }
+            },
+            error = obj.optString("error")
+        )
     }
 
     private fun <T> executeJson(request: Request, parse: (JSONObject) -> T): T {

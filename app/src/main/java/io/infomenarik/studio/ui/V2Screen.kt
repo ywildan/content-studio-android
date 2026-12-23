@@ -249,6 +249,70 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
                         modifier = Modifier.weight(1f)
                     )
                 }
+                Spacer(Modifier.height(8.dp))
+                SecondaryButton(
+                    text = if (viewModel.agySubmitBusy) "Menitipkan job..." else "Setor ke agy",
+                    onClick = { viewModel.submitProjectToAgy(latest) },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !viewModel.agySubmitBusy
+                )
+            }
+
+            val jobs = viewModel.agyJobs.take(5)
+            if (jobs.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                SectionCard {
+                    FieldLabel("Job agy")
+                    jobs.forEach { job ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            job.title.ifBlank { job.id },
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "${job.id} · ${agyStatusLabel(job.status)}" +
+                                if (job.status == "failed" && job.error.isNotBlank()) " — ${job.error}" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when (job.status) {
+                                "done" -> StudioColors.Lime
+                                "failed", "cancelled" -> MaterialTheme.colorScheme.error
+                                else -> StudioColors.Amber
+                            }
+                        )
+                        job.resultLinks.forEach { link ->
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                link,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StudioColors.Cobalt,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (job.resultLinks.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                LimeButton(
+                                    text = "Salin hasil",
+                                    onClick = {
+                                        clipboard.setText(
+                                            AnnotatedString(job.resultLinks.joinToString("\n"))
+                                        )
+                                        viewModel.notify("Link hasil disalin.")
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                PrimaryButton(
+                                    text = "Buka hasil",
+                                    onClick = { openArenaInChrome(context, job.resultLinks.first()) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(24.dp))
         } else {
@@ -284,7 +348,11 @@ private fun AutoProgressDialog(
         "Mengecek 9Router",
         "Membuat VO (Gemini TTS)",
         "Upload VO + transkrip",
-        "Membuat link arena"
+        if (flow.agyJobId.isNotBlank() || viewModel.settings.deliveryMode == "agy") {
+            "Link arena + titip job ke agy"
+        } else {
+            "Membuat link arena"
+        }
     )
     var visible by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
@@ -476,6 +544,14 @@ private fun AutoProgressDialog(
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                        if (flow.agyJobId.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "Job agy ${flow.agyJobId} · ${agyStatusLabel(flow.agyJobStatus)}. Chat agy \"cek job\" untuk mengerjakannya.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StudioColors.Amber
+                            )
+                        }
                         flow.telegramStatus?.let { status ->
                             val failed = status.startsWith("Gagal")
                             Spacer(Modifier.height(10.dp))
@@ -517,4 +593,14 @@ private fun StaggerReveal(visible: Boolean, order: Int, content: @Composable () 
             translationY = (1f - progress) * 28f
         }
     ) { content() }
+}
+
+
+private fun agyStatusLabel(status: String): String = when (status) {
+    "waiting" -> "menunggu agy"
+    "processing" -> "sedang dikerjakan agy"
+    "done" -> "selesai"
+    "failed" -> "gagal"
+    "cancelled" -> "dibatalkan"
+    else -> status.ifBlank { "menunggu agy" }
 }

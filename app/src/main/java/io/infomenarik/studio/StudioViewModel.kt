@@ -19,6 +19,7 @@ import io.infomenarik.studio.data.RouterPhase
 import io.infomenarik.studio.data.RouterState
 import io.infomenarik.studio.net.GetSharedClient
 import io.infomenarik.studio.net.Http
+import io.infomenarik.studio.net.AgyJob
 import io.infomenarik.studio.net.PromptDropClient
 import io.infomenarik.studio.net.PromptDropEntry
 import io.infomenarik.studio.net.TelegramClient
@@ -110,6 +111,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         private set
 
     var autoFlow by mutableStateOf<AutoFlowState?>(null)
+        private set
+
+    var agyJobs by mutableStateOf<List<AgyJob>>(emptyList())
+        private set
+
+    var agySubmitBusy by mutableStateOf(false)
         private set
 
     var storageInfo by mutableStateOf(StorageInfo())
@@ -477,6 +484,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         autoSyncJob = viewModelScope.launch {
             while (true) {
                 checkPromptDrop()
+                refreshAgyJobs()
                 delay(10_000)
             }
         }
@@ -498,7 +506,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         autoFlow = flow.copy(step = step, label = label)
     }
 
-    private fun finishAutoFlow(projectId: String, error: String? = null, arenaLink: String = "") {
+    private fun finishAutoFlow(
+        projectId: String,
+        error: String? = null,
+        arenaLink: String = "",
+        agyJobId: String = "",
+        agyJobStatus: String = ""
+    ) {
         val flow = autoFlow ?: return
         if (flow.projectId != projectId) return
         val sendText = if (arenaLink.isNotBlank()) {
@@ -513,7 +527,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             error = error,
             arenaLink = arenaLink,
             arenaSendText = sendText,
-            telegramStatus = null
+            telegramStatus = null,
+            agyJobId = agyJobId,
+            agyJobStatus = agyJobStatus
         )
     }
 
@@ -739,7 +755,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        updateAutoFlowStep(projectId, 4, "Membuat link arena")
+        val agyMode = settings.deliveryMode == "agy"
+        updateAutoFlowStep(
+            projectId, 4,
+            if (agyMode) "Membuat link arena + menitipkan job ke agy" else "Membuat link arena"
+        )
         autoNotice = "Auto: membuat link arena \"${updated.title}\"..."
         try {
             val fullBlock = buildArenaBlock(updated.voLink, updated.masterPrompt)
@@ -751,16 +771,40 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 stage = 3,
                 updatedAt = System.currentTimeMillis()
             )
+            var agyJob: AgyJob? = null
+            if (agyMode) {
+                agyJob = promptDropClient.createJob(
+                    baseUrl = base,
+                    syncKey = syncKey,
+                    title = updated.title,
+                    block = fullBlock,
+                    voLink = updated.voLink,
+                    transcriptLink = updated.transcriptLink
+                )
+                updated = updated.copy(agyJobId = agyJob.id, updatedAt = System.currentTimeMillis())
+            }
             projectStore.save(updated)
             syncProjectCollections(updated)
-            finishAutoFlow(projectId, arenaLink = arenaLink)
-            val sendText = buildLinkMessage(arenaLink, settings.linkSuffix)
-            val telegramNote = sendTelegramArenaText(projectId, sendText)
-            autoNotice = "Auto selesai: \"${updated.title}\" (VO + transkrip + link arena siap)."
-            notify(
-                "Auto: \"${updated.title}\" siap (VO + transkrip + link arena)." +
-                    if (telegramNote != null) " Telegram: $telegramNote" else ""
+            finishAutoFlow(
+                projectId,
+                arenaLink = arenaLink,
+                agyJobId = agyJob?.id ?: "",
+                agyJobStatus = agyJob?.status ?: ""
             )
+            if (agyJob != null) {
+                refreshAgyJobs()
+                autoNotice = "Auto selesai: \"${updated.title}\" dititipkan ke agy (job ${agyJob.id}). " +
+                    "Chat agy \"cek job\" untuk mengerjakannya. Link arena juga tetap siap."
+                notify("Auto: \"${updated.title}\" dititipkan ke agy. Chat agy \"cek job\".")
+            } else {
+                val sendText = buildLinkMessage(arenaLink, settings.linkSuffix)
+                val telegramNote = sendTelegramArenaText(projectId, sendText)
+                autoNotice = "Auto selesai: \"${updated.title}\" (VO + transkrip + link arena siap)."
+                notify(
+                    "Auto: \"${updated.title}\" siap (VO + transkrip + link arena)." +
+                        if (telegramNote != null) " Telegram: $telegramNote" else ""
+                )
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -768,6 +812,65 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             finishAutoFlow(projectId, error = message)
             autoNotice = "Auto: $message"
             notify("Auto: VO \"${updated.title}\" siap, tapi link arena gagal.")
+        }
+    }
+
+    /** Setor manual satu project ke antrean agy (tombol di V2). Link arena tidak diubah. */
+    fun submitProjectToAgy(project: Project) {
+        if (agySubmitBusy) return
+        val cfg = settings
+        val base = Http.normalizeBase(cfg.promptDropBase)
+        val syncKey = cfg.promptDropSyncKey.trim()
+        if (base.isBlank() || syncKey.isBlank()) {
+            notify("Kunci sinkron PromptDrop belum diisi di Pengaturan.")
+            return
+        }
+        if (project.voLink.isBlank() || project.masterPrompt.isBlank()) {
+            notify("VO/master prompt belum siap untuk disetor ke agy.")
+            return
+        }
+        agySubmitBusy = true
+        viewModelScope.launch {
+            try {
+                val job = promptDropClient.createJob(
+                    baseUrl = base,
+                    syncKey = syncKey,
+                    title = project.title,
+                    block = buildArenaBlock(project.voLink, project.masterPrompt),
+                    voLink = project.voLink,
+                    transcriptLink = project.transcriptLink
+                )
+                val updated = project.copy(
+                    agyJobId = job.id,
+                    updatedAt = System.currentTimeMillis()
+                )
+                projectStore.save(updated)
+                syncProjectCollections(updated)
+                refreshAgyJobs()
+                notify("Job ${job.id} dititipkan ke agy. Chat agy \"cek job\".")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                notify("Gagal setor ke agy: ${error.message ?: "jaringan"}")
+            } finally {
+                agySubmitBusy = false
+            }
+        }
+    }
+
+    fun refreshAgyJobs() {
+        val cfg = settings
+        val base = Http.normalizeBase(cfg.promptDropBase)
+        val syncKey = cfg.promptDropSyncKey.trim()
+        if (base.isBlank() || syncKey.isBlank()) return
+        viewModelScope.launch {
+            try {
+                agyJobs = promptDropClient.listJobs(base, syncKey)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // Polling status gagal diam saja; daftar lama tetap ditampilkan.
+            }
         }
     }
 

@@ -21,5 +21,7 @@ data class AutoFlowState(
     val error: String? = null,
     val arenaLink: String = "",
     val arenaSendText: String = "",
-    val telegramStatus: String? = null
+    val telegramStatus: String? = null,
+    val agyJobId: String = "",
+    val agyJobStatus: String = ""
 )
