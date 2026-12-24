@@ -13,8 +13,8 @@ android {
         applicationId = "io.infomenarik.studio"
         minSdk = 23
         targetSdk = 34
-        versionCode = 35
-        versionName = "1.7.14"
+        versionCode = 36
+        versionName = "1.7.15"
     }
 
     signingConfigs {

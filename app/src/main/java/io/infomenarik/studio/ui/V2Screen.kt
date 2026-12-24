@@ -12,6 +12,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -285,10 +286,16 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 link,
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline
+                                ),
                                 color = StudioColors.Cobalt,
                                 maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { openArenaInChrome(context, link) }
+                                    .padding(vertical = 4.dp)
                             )
                         }
                         if (job.resultLinks.isNotEmpty()) {
