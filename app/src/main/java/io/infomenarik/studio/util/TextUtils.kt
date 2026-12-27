@@ -61,3 +61,16 @@ fun buildArenaBlock(voLink: String, masterPrompt: String): String {
         .trim()
     return if (link.isBlank()) prompt else "link vo:$link\n\n$prompt"
 }
+
+/**
+ * Paket order publik Neuraly Studio tidak boleh diproses auto Content Studio
+ * (auto ini hanya untuk kiriman pribadi ChatGPT lewat PromptDrop).
+ * Penanda eksplisit dari server, plus pola legacy kuat paket lama.
+ */
+fun isNeuralyStudioPackage(title: String, master: String): Boolean {
+    val text = "$title\n$master"
+    if (Regex("(?im)^\\s*SUMBER:\\s*NEURALY_STUDIO_ORDER\\b").containsMatchIn(text)) return true
+    if (Regex("(?i)PAKET\\s+(ORDER|BUAT\\s+ULANG)\\s+NEURALY\\s+STUDIO\\s+NS-\\d+").containsMatchIn(text)) return true
+    if (Regex("(?i)studio\\.neuraly\\.web\\.id/api/orders/NS-\\d+(/revisions/[^/\\s\"']+)?/result").containsMatchIn(text)) return true
+    return false
+}

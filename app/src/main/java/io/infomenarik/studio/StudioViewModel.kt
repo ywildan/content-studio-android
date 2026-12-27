@@ -27,6 +27,7 @@ import io.infomenarik.studio.net.TtsClient
 import io.infomenarik.studio.util.buildArenaBlock
 import io.infomenarik.studio.util.buildLinkMessage
 import io.infomenarik.studio.util.formatBytes
+import io.infomenarik.studio.util.isNeuralyStudioPackage
 import io.infomenarik.studio.util.sanitizeFileName
 import io.infomenarik.studio.util.sha256
 import io.infomenarik.studio.util.slugify
@@ -584,6 +585,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     val master = content.master.trim()
                     val narator = content.narator.trim()
                     if (master.isBlank() || narator.isBlank()) continue
+                    if (isNeuralyStudioPackage(entry.title, master)) {
+                        val skipped = settingsStore.processedPromptIds().toMutableSet()
+                        skipped.add(entry.id)
+                        settingsStore.saveProcessedPromptIds(trimProcessed(skipped))
+                        autoNotice = "Auto: entri \"${entry.title.ifBlank { entry.id }}\" diabaikan karena paket order Neuraly Studio, bukan kiriman pribadi."
+                        continue
+                    }
                     val ids = settingsStore.processedPromptIds().toMutableSet()
                     ids.add(entry.id)
                     settingsStore.saveProcessedPromptIds(trimProcessed(ids))
