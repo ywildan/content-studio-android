@@ -42,8 +42,16 @@ fun formatTime(ms: Long): String {
     return "%d:%02d".format(Locale.US, minutes, seconds)
 }
 
-fun stripLeadingVoLink(prompt: String): String =
-    prompt.replace(Regex("^(?i)\\s*link\\s+vo\\s*:[^\\n]*\\n?"), "").trim()
+fun stripLeadingVoLink(prompt: String): String {
+    var result = prompt.trim()
+    repeat(2) {
+        result = result.replace(
+            Regex("^(?i)\\s*link\\s+vo(?:\\s*[12])?\\s*:[^\\n]*\\n?"),
+            ""
+        ).trim()
+    }
+    return result
+}
 
 const val DEFAULT_LINK_SUFFIX = "eksekusi perintah yang ada di link tersebut"
 
@@ -54,12 +62,24 @@ fun buildLinkMessage(link: String, suffix: String): String {
     return if (extra.isBlank()) cleanLink else "$cleanLink $extra"
 }
 
-fun buildArenaBlock(voLink: String, masterPrompt: String): String {
-    val link = voLink.trim()
+fun buildArenaBlock(voLink: String, masterPrompt: String): String =
+    buildArenaBlock(voLink, "", masterPrompt)
+
+fun buildArenaBlock(voLink1: String, voLink2: String, masterPrompt: String): String {
+    val link1 = voLink1.trim()
+    val link2 = voLink2.trim()
     val prompt = stripLeadingVoLink(masterPrompt)
-        .replace("{{VO_LINK}}", link)
+        .replace("{{VO_LINK_1}}", link1)
+        .replace("{{VO_LINK_2}}", link2)
+        .replace("{{VO_LINK}}", link1)
         .trim()
-    return if (link.isBlank()) prompt else "link vo:$link\n\n$prompt"
+    return when {
+        link1.isNotBlank() && link2.isNotBlank() ->
+            "link vo 1:$link1\nlink vo 2:$link2\n\n$prompt"
+        link1.isNotBlank() -> "link vo:$link1\n\n$prompt"
+        link2.isNotBlank() -> "link vo 2:$link2\n\n$prompt"
+        else -> prompt
+    }
 }
 
 /**

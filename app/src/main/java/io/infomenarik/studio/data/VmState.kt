@@ -23,5 +23,6 @@ data class AutoFlowState(
     val arenaSendText: String = "",
     val telegramStatus: String? = null,
     val agyJobId: String = "",
-    val agyJobStatus: String = ""
+    val agyJobStatus: String = "",
+    val videoFormat: String = "short"
 )

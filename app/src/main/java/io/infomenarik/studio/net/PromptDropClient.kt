@@ -21,13 +21,25 @@ data class PromptDropEntry(
     val createdAt: String,
     val updatedAt: String,
     val hasMaster: Boolean,
-    val hasNarator: Boolean
-)
+    val hasNarator: Boolean,
+    val hasNaratorBatch2: Boolean = false,
+    val videoFormat: String = "short",
+    val voBatchDelaySeconds: Int = 0
+) {
+    val isLongVideo: Boolean
+        get() = videoFormat.equals("long", ignoreCase = true) || hasNaratorBatch2
+}
 
 data class PromptDropContent(
     val master: String,
-    val narator: String
-)
+    val narator: String,
+    val naratorBatch2: String = "",
+    val videoFormat: String = "short",
+    val voBatchDelaySeconds: Int = 0
+) {
+    val isLongVideo: Boolean
+        get() = videoFormat.equals("long", ignoreCase = true) || naratorBatch2.isNotBlank()
+}
 
 data class PromptDropUpload(
     val link: String,
@@ -75,7 +87,16 @@ class PromptDropClient {
                                 createdAt = item.optString("createdAt"),
                                 updatedAt = item.optString("updatedAt"),
                                 hasMaster = item.optBoolean("hasMaster", item.optInt("masterChars", 0) > 0),
-                                hasNarator = item.optBoolean("hasNarator", item.optInt("naratorChars", 0) > 0)
+                                hasNarator = item.optBoolean(
+                                    "hasNaratorBatch1",
+                                    item.optBoolean("hasNarator", item.optInt("naratorChars", 0) > 0)
+                                ),
+                                hasNaratorBatch2 = item.optBoolean(
+                                    "hasNaratorBatch2",
+                                    item.optInt("naratorBatch2Chars", item.optInt("narator2Chars", 0)) > 0
+                                ),
+                                videoFormat = item.optString("videoFormat", "short"),
+                                voBatchDelaySeconds = item.optInt("voBatchDelaySeconds", 0)
                             )
                         )
                     }
@@ -93,9 +114,16 @@ class PromptDropClient {
                 .get()
                 .build()
             executeJson(request) { obj ->
+                val batch1 = obj.optString("naratorBatch1Text")
+                    .ifBlank { obj.optString("naratorText") }
+                val batch2 = obj.optString("naratorBatch2Text")
                 PromptDropContent(
                     master = obj.optString("text"),
-                    narator = obj.optString("naratorText")
+                    narator = batch1,
+                    naratorBatch2 = batch2,
+                    videoFormat = obj.optString("videoFormat")
+                        .ifBlank { if (batch2.isNotBlank()) "long" else "short" },
+                    voBatchDelaySeconds = obj.optInt("voBatchDelaySeconds", 0)
                 )
             }
         }
@@ -140,7 +168,9 @@ class PromptDropClient {
         title: String,
         block: String,
         voLink: String,
-        transcriptLink: String
+        transcriptLink: String,
+        voLink2: String = "",
+        transcriptLink2: String = ""
     ): AgyJob = withContext(Dispatchers.IO) {
         val base = Http.normalizeBase(baseUrl)
         if (base.isBlank()) throw IOException("URL PromptDrop belum diisi.")
@@ -148,7 +178,9 @@ class PromptDropClient {
             .put("title", title)
             .put("block", block)
             .put("vo_link", voLink)
+            .put("vo_link_2", voLink2)
             .put("transcript_link", transcriptLink)
+            .put("transcript_link_2", transcriptLink2)
             .put("source", "apk-mode2")
         val request = Request.Builder()
             .url("$base/api/jobs")

@@ -46,6 +46,10 @@ import java.util.concurrent.TimeUnit
 
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
 
+    companion object {
+        const val VO_BATCH_DELAY_MS = 120_000L
+    }
+
     private val app: Context = application
     private val settingsStore = SettingsStore(application)
     private val projectStore = ProjectStore(application)
@@ -161,7 +165,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         dir.listFiles()?.forEach { file ->
             if (!file.isFile) return@forEach
             if (file.name.endsWith(".json.tmp")) file.delete()
-            if (file.extension == "wav" && file.nameWithoutExtension !in ids) file.delete()
+            if (file.extension == "wav") {
+                val ownerId = file.nameWithoutExtension.removeSuffix("-batch2")
+                if (ownerId !in ids) file.delete()
+            }
         }
     }
 
@@ -172,11 +179,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         var audioBytes = 0L
         var audioCount = 0
         for (project in projectStore.list()) {
-            if (project.audioFile.isBlank()) continue
-            val file = File(project.audioFile)
-            if (file.exists()) {
-                audioBytes += file.length()
-                audioCount += 1
+            for (path in listOf(project.audioFile, project.audioFile2)) {
+                if (path.isBlank()) continue
+                val file = File(path)
+                if (file.exists()) {
+                    audioBytes += file.length()
+                    audioCount += 1
+                }
             }
         }
         var cacheBytes = 0L
@@ -197,27 +206,35 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** Hapus WAV lokal untuk project yang sudah punya link VO (tanpa menghapus project). */
+    /** Hapus WAV lokal per batch yang sudah punya link VO. */
     private suspend fun cleanUploadedAudioFiles(): Long {
         val snapshot = projectStore.list()
-        val clear = mutableListOf<Project>()
+        val updatedProjects = mutableListOf<Project>()
         var freed = 0L
         withContext(Dispatchers.IO) {
             for (project in snapshot) {
-                if (project.voLink.isBlank() || project.audioFile.isBlank()) continue
-                val file = File(project.audioFile)
-                if (file.exists()) {
-                    val size = file.length()
-                    if (!file.delete()) continue
-                    freed += size
+                var updated = project
+                if (project.voLink.isNotBlank() && project.audioFile.isNotBlank()) {
+                    val file = File(project.audioFile)
+                    val size = if (file.exists()) file.length() else 0L
+                    if (!file.exists() || file.delete()) {
+                        freed += size
+                        updated = updated.copy(audioFile = "", audioBytes = 0L)
+                    }
                 }
-                clear += project
+                if (project.voLink2.isNotBlank() && project.audioFile2.isNotBlank()) {
+                    val file = File(project.audioFile2)
+                    val size = if (file.exists()) file.length() else 0L
+                    if (!file.exists() || file.delete()) {
+                        freed += size
+                        updated = updated.copy(audioFile2 = "", audioBytes2 = 0L)
+                    }
+                }
+                if (updated != project) updatedProjects += updated
             }
         }
-        if (clear.isNotEmpty()) {
-            for (project in clear) {
-                projectStore.save(project.copy(audioFile = "", audioBytes = 0L))
-            }
+        if (updatedProjects.isNotEmpty()) {
+            updatedProjects.forEach { projectStore.save(it) }
             projects = projectStore.list()
             current = current?.let { c -> projects.firstOrNull { it.id == c.id } ?: c }
         }
@@ -227,12 +244,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     /** Dipanggil setelah upload VO sukses bila autoCleanAudio aktif. */
     private suspend fun cleanUploadedAudioFor(projectId: String) {
         val fresh = projectStore.list().firstOrNull { it.id == projectId } ?: return
-        if (fresh.voLink.isBlank()) return
-        val path = fresh.audioFile
-        if (path.isNotBlank()) {
-            withContext(Dispatchers.IO) { runCatching { File(path).delete() } }
+        var updated = fresh
+        if (fresh.voLink.isNotBlank() && fresh.audioFile.isNotBlank()) {
+            withContext(Dispatchers.IO) { runCatching { File(fresh.audioFile).delete() } }
+            updated = updated.copy(audioFile = "", audioBytes = 0L)
         }
-        val updated = fresh.copy(audioFile = "", audioBytes = 0L)
+        if (fresh.voLink2.isNotBlank() && fresh.audioFile2.isNotBlank()) {
+            withContext(Dispatchers.IO) { runCatching { File(fresh.audioFile2).delete() } }
+            updated = updated.copy(audioFile2 = "", audioBytes2 = 0L)
+        }
+        if (updated == fresh) return
         projectStore.save(updated)
         projects = projectStore.list()
         if (current?.id == projectId) current = updated
@@ -557,7 +578,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 val processed = settingsStore.processedPromptIds()
                 val ready = entries
-                    .filter { it.hasMaster && it.hasNarator && it.id !in processed }
+                    .filter {
+                        it.hasMaster && it.hasNarator &&
+                            (!it.isLongVideo || it.hasNaratorBatch2) &&
+                            it.id !in processed
+                    }
                     .sortedBy { it.createdAt.ifBlank { it.updatedAt } }
                 if (ready.isEmpty()) {
                     if (autoNotice == null || autoNotice!!.startsWith("Auto aktif")) {
@@ -584,7 +609,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     val master = content.master.trim()
                     val narator = content.narator.trim()
+                    val naratorBatch2 = content.naratorBatch2.trim()
                     if (master.isBlank() || narator.isBlank()) continue
+                    if (content.isLongVideo && naratorBatch2.isBlank()) {
+                        autoNotice = "Auto: entri video panjang \"${entry.title.ifBlank { entry.id }}\" belum punya narator batch 2."
+                        continue
+                    }
                     if (isNeuralyStudioPackage(entry.title, master)) {
                         val skipped = settingsStore.processedPromptIds().toMutableSet()
                         skipped.add(entry.id)
@@ -595,13 +625,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     val ids = settingsStore.processedPromptIds().toMutableSet()
                     ids.add(entry.id)
                     settingsStore.saveProcessedPromptIds(trimProcessed(ids))
-                    val project = createAutoProject(entry, master, narator)
+                    val project = createAutoProject(entry, master, narator, naratorBatch2, content.videoFormat)
                     autoFlow = AutoFlowState(
                         projectId = project.id,
                         title = project.title,
                         step = 1,
                         label = "Mengecek 9Router",
-                        running = true
+                        running = true,
+                        videoFormat = project.videoFormat
                     )
                     autoNotice = "Auto: memproses \"${project.title}\"..."
                     processAutoProject(project.id)
@@ -617,7 +648,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private fun trimProcessed(ids: Set<String>): Set<String> =
         if (ids.size <= 400) ids else ids.toList().takeLast(400).toSet()
 
-    private fun createAutoProject(entry: PromptDropEntry, master: String, narator: String): Project {
+    private fun createAutoProject(
+        entry: PromptDropEntry,
+        master: String,
+        narator: String,
+        naratorBatch2: String = "",
+        videoFormat: String = "short"
+    ): Project {
         val fallbackTitle = narator.lineSequence()
             .map { it.trim() }
             .firstOrNull { it.isNotBlank() }
@@ -626,6 +663,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val project = Project(
             title = entry.title.trim().ifBlank { fallbackTitle },
             narration = narator,
+            narrationBatch2 = naratorBatch2,
+            videoFormat = if (naratorBatch2.isNotBlank()) "long" else videoFormat.ifBlank { "short" },
             masterPrompt = master,
             ttsModel = settings.ttsModel,
             voice = settings.voice,
@@ -645,132 +684,269 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun Project.withBatchAudio(
+        batch: Int,
+        file: File,
+        bytes: ByteArray,
+        model: String,
+        voice: String,
+        text: String
+    ): Project {
+        val now = System.currentTimeMillis()
+        return if (batch == 2) {
+            copy(
+                audioFile2 = file.absolutePath,
+                audioBytes2 = bytes.size.toLong(),
+                audioAt2 = now,
+                audioModel = model,
+                audioVoice = voice,
+                audioTextHash2 = text.sha256(),
+                stage = 2,
+                updatedAt = now
+            )
+        } else {
+            copy(
+                audioFile = file.absolutePath,
+                audioBytes = bytes.size.toLong(),
+                audioAt = now,
+                audioModel = model,
+                audioVoice = voice,
+                audioTextHash = text.sha256(),
+                voBatch1CompletedAt = now,
+                stage = 2,
+                updatedAt = now
+            )
+        }
+    }
+
+    private fun Project.withBatchUpload(
+        batch: Int,
+        voLink: String,
+        transcriptLink: String,
+        text: String,
+        cleanAudio: Boolean
+    ): Project {
+        val now = System.currentTimeMillis()
+        return if (batch == 2) {
+            copy(
+                audioFile2 = if (cleanAudio) "" else audioFile2,
+                audioBytes2 = if (cleanAudio) 0L else audioBytes2,
+                voLink2 = voLink,
+                transcriptLink2 = transcriptLink,
+                transcriptTextHash2 = text.sha256(),
+                stage = 2,
+                updatedAt = now
+            )
+        } else {
+            copy(
+                audioFile = if (cleanAudio) "" else audioFile,
+                audioBytes = if (cleanAudio) 0L else audioBytes,
+                voLink = voLink,
+                transcriptLink = transcriptLink,
+                transcriptTextHash = text.sha256(),
+                // Jeda batch 2 dihitung setelah batch 1 benar-benar selesai
+                // (VO ter-generate dan ter-upload), bukan sejak TTS mulai.
+                voBatch1CompletedAt = now,
+                stage = 2,
+                updatedAt = now
+            )
+        }
+    }
+
+    private fun batchAudioDisplayName(project: Project, batch: Int): String =
+        if (project.isLongVideo) "${slugify(project.title)}-vo-$batch.wav"
+        else "${slugify(project.title)}.wav"
+
+    private fun batchTranscriptDisplayName(project: Project, batch: Int): String =
+        if (project.isLongVideo) "${slugify(project.title)}-batch$batch-transcript.txt"
+        else "${slugify(project.title)}-transcript.txt"
+
+    private suspend fun waitForVoBatchDelay(
+        completedAt: Long,
+        onTick: (remainingSeconds: Long) -> Unit
+    ) {
+        if (completedAt <= 0L) return
+        while (true) {
+            val remainingMs = completedAt + VO_BATCH_DELAY_MS - System.currentTimeMillis()
+            if (remainingMs <= 0L) return
+            val remainingSeconds = (remainingMs + 999L) / 1000L
+            onTick(remainingSeconds)
+            delay(minOf(1_000L, remainingMs))
+        }
+    }
+
+    private fun formatCountdown(totalSeconds: Long): String {
+        val minutes = totalSeconds / 60L
+        val seconds = totalSeconds % 60L
+        return "%d:%02d".format(minutes, seconds)
+    }
+
     private suspend fun processAutoProjectInner(projectId: String) {
-        val project = projectStore.list().firstOrNull { it.id == projectId } ?: return
+        var updated = projectStore.list().firstOrNull { it.id == projectId } ?: return
         val cfg = settings
-        val text = project.narration.trim()
-        if (text.isBlank()) {
-            val message = "Narasi kosong."
+        val batchCount = updated.voBatchCount
+        val texts = (1..batchCount).map { updated.narrationForBatch(it).trim() }
+        if (texts.any { it.isBlank() }) {
+            val missing = texts.indexOfFirst { it.isBlank() } + 1
+            val message = if (updated.isLongVideo) {
+                "Narator batch $missing kosong."
+            } else {
+                "Narasi kosong."
+            }
             finishAutoFlow(projectId, error = message)
-            autoNotice = "Auto: narasi kosong untuk \"${project.title}\"."
+            autoNotice = "Auto: $message Project \"${updated.title}\" sudah dibuat."
             return
         }
         if (cfg.apiKey.isBlank()) {
             val message = "API key 9Router belum diisi. Buka Pengaturan."
             finishAutoFlow(projectId, error = message)
-            autoNotice = "Auto: API key 9Router belum diisi. Project \"${project.title}\" sudah dibuat."
-            notify("Auto: project \"${project.title}\" dibuat, tapi API key 9Router belum diisi.")
+            autoNotice = "Auto: API key 9Router belum diisi. Project \"${updated.title}\" sudah dibuat."
+            notify("Auto: project \"${updated.title}\" dibuat, tapi API key 9Router belum diisi.")
             return
         }
-        autoNotice = "Auto: mengecek 9Router untuk \"${project.title}\"..."
+        autoNotice = "Auto: mengecek 9Router untuk \"${updated.title}\"..."
         if (!ensureRouterReady()) {
             val message = "9Router belum merespons. Cek koneksi/Pengaturan lalu coba lagi."
             finishAutoFlow(projectId, error = message)
-            autoNotice = "Auto: 9Router belum merespons untuk \"${project.title}\". Buka project untuk coba lagi."
-            notify("Auto: \"${project.title}\" dibuat, tapi 9Router belum merespons.")
+            autoNotice = "Auto: 9Router belum merespons untuk \"${updated.title}\". Buka project untuk coba lagi."
+            notify("Auto: \"${updated.title}\" dibuat, tapi 9Router belum merespons.")
             return
         }
 
-        updateAutoFlowStep(projectId, 2, "Membuat VO (Gemini TTS)")
-        autoNotice = "Auto: membuat VO \"${project.title}\"..."
-        if (current?.id == projectId) ttsError = null
-        val model = project.ttsModel.ifBlank { cfg.ttsModel }
-        val voice = project.voice.ifBlank { cfg.voice }
-        val bytes = try {
-            ttsClient.synthesize(
-                baseUrl = cfg.routerBase,
-                apiKey = cfg.apiKey,
-                modelBase = model,
-                voice = voice,
-                text = text,
-                language = cfg.language
-            )
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            val message = error.message ?: "TTS gagal"
-            if (current?.id == projectId) ttsError = message
-            finishAutoFlow(projectId, error = "VO gagal: $message")
-            autoNotice = "Auto: VO gagal untuk \"${project.title}\": $message"
-            notify("Auto: VO gagal untuk \"${project.title}\". Buka project untuk coba lagi.")
-            return
-        }
+        val model = updated.ttsModel.ifBlank { cfg.ttsModel }
+        val voice = updated.voice.ifBlank { cfg.voice }
+        val base = Http.normalizeBase(settings.promptDropBase)
+        val syncKey = settings.promptDropSyncKey.trim()
 
-        val audioFile = projectStore.audioFile(projectId)
-        withContext(Dispatchers.IO) { audioFile.writeBytes(bytes) }
-        var updated = project.copy(
-            audioFile = audioFile.absolutePath,
-            audioBytes = bytes.size.toLong(),
-            audioAt = System.currentTimeMillis(),
-            audioModel = model,
-            audioVoice = voice,
-            audioTextHash = text.sha256(),
-            stage = 2,
-            updatedAt = System.currentTimeMillis()
-        )
-        projectStore.save(updated)
-        syncProjectCollections(updated)
-
-        updateAutoFlowStep(projectId, 3, "Upload VO + transkrip ke PromptDrop")
-        autoNotice = "Auto: upload VO + transkrip \"${updated.title}\"..."
-        val latest = settings
-        val base = Http.normalizeBase(latest.promptDropBase)
-        val syncKey = latest.promptDropSyncKey.trim()
-        try {
-            if (base.isBlank() || syncKey.isBlank()) {
-                throw IllegalStateException("Kunci sinkron PromptDrop belum diisi.")
+        for (batch in 1..batchCount) {
+            val text = texts[batch - 1]
+            if (batch == 2) {
+                updateAutoFlowStep(projectId, 4, "Jeda 2 menit sebelum VO batch 2")
+                waitForVoBatchDelay(updated.voBatch1CompletedAt) { remaining ->
+                    val label = "Jeda VO batch 2 · ${formatCountdown(remaining)}"
+                    updateAutoFlowStep(projectId, 4, label)
+                    autoNotice = "Auto: VO batch 1 selesai. Jeda ${formatCountdown(remaining)} sebelum batch 2 \"${updated.title}\"..."
+                }
             }
-            val audioUpload = promptDropClient.uploadFile(
-                baseUrl = base,
-                syncKey = syncKey,
-                file = audioFile,
-                displayName = slugify(updated.title) + ".wav",
-                mime = "audio/wav"
-            )
-            val transcript = File(app.cacheDir, slugify(updated.title) + "-transcript.txt")
-            val transcriptUpload = try {
-                withContext(Dispatchers.IO) { transcript.writeText(text + "\r\n") }
-                promptDropClient.uploadFile(
-                    baseUrl = base,
-                    syncKey = syncKey,
-                    file = transcript,
-                    displayName = transcript.name,
-                    mime = "text/plain"
+
+            val generateStep = if (updated.isLongVideo && batch == 2) 5 else 2
+            val generateLabel = if (updated.isLongVideo) {
+                "Membuat VO batch $batch (Gemini TTS)"
+            } else {
+                "Membuat VO (Gemini TTS)"
+            }
+            updateAutoFlowStep(projectId, generateStep, generateLabel)
+            autoNotice = if (updated.isLongVideo) {
+                "Auto: membuat VO batch $batch \"${updated.title}\"..."
+            } else {
+                "Auto: membuat VO \"${updated.title}\"..."
+            }
+            if (current?.id == projectId) ttsError = null
+            val bytes = try {
+                ttsClient.synthesize(
+                    baseUrl = cfg.routerBase,
+                    apiKey = cfg.apiKey,
+                    modelBase = model,
+                    voice = voice,
+                    text = text,
+                    language = cfg.language
                 )
-            } finally {
-                withContext(Dispatchers.IO) { transcript.delete() }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                val detail = error.message ?: "TTS gagal"
+                val message = if (updated.isLongVideo) {
+                    "VO batch $batch gagal: $detail"
+                } else {
+                    "VO gagal: $detail"
+                }
+                if (current?.id == projectId) ttsError = detail
+                finishAutoFlow(projectId, error = message)
+                autoNotice = "Auto: $message Buka project untuk coba lagi."
+                notify("Auto: $message Buka project untuk coba lagi.")
+                return
             }
-            if (settings.autoCleanAudio) {
-                withContext(Dispatchers.IO) { runCatching { audioFile.delete() } }
-                updated = updated.copy(audioFile = "", audioBytes = 0L)
-            }
-            updated = updated.copy(
-                voLink = audioUpload.link,
-                transcriptLink = transcriptUpload.link,
-                transcriptTextHash = text.sha256(),
-                stage = 2,
-                updatedAt = System.currentTimeMillis()
-            )
+
+            val audioFile = projectStore.audioFile(projectId, batch)
+            withContext(Dispatchers.IO) { audioFile.writeBytes(bytes) }
+            updated = updated.withBatchAudio(batch, audioFile, bytes, model, voice, text)
             projectStore.save(updated)
             syncProjectCollections(updated)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            val message = "VO jadi, tapi upload PromptDrop gagal: ${error.message ?: "upload gagal"}"
-            finishAutoFlow(projectId, error = message)
-            autoNotice = "Auto: $message"
-            notify("Auto: VO \"${updated.title}\" jadi, tapi upload ke PromptDrop gagal.")
-            return
+
+            val uploadStep = if (updated.isLongVideo && batch == 2) 5 else 3
+            val uploadLabel = if (updated.isLongVideo) {
+                "Upload VO + transkrip batch $batch"
+            } else {
+                "Upload VO + transkrip ke PromptDrop"
+            }
+            updateAutoFlowStep(projectId, uploadStep, uploadLabel)
+            autoNotice = if (updated.isLongVideo) {
+                "Auto: upload VO + transkrip batch $batch \"${updated.title}\"..."
+            } else {
+                "Auto: upload VO + transkrip \"${updated.title}\"..."
+            }
+            try {
+                if (base.isBlank() || syncKey.isBlank()) {
+                    throw IllegalStateException("Kunci sinkron PromptDrop belum diisi.")
+                }
+                val audioUpload = promptDropClient.uploadFile(
+                    baseUrl = base,
+                    syncKey = syncKey,
+                    file = audioFile,
+                    displayName = batchAudioDisplayName(updated, batch),
+                    mime = "audio/wav"
+                )
+                val transcriptName = batchTranscriptDisplayName(updated, batch)
+                val transcript = File(app.cacheDir, transcriptName)
+                val transcriptUpload = try {
+                    withContext(Dispatchers.IO) { transcript.writeText(text + "\r\n") }
+                    promptDropClient.uploadFile(
+                        baseUrl = base,
+                        syncKey = syncKey,
+                        file = transcript,
+                        displayName = transcriptName,
+                        mime = "text/plain"
+                    )
+                } finally {
+                    withContext(Dispatchers.IO) { transcript.delete() }
+                }
+                if (settings.autoCleanAudio) {
+                    withContext(Dispatchers.IO) { runCatching { audioFile.delete() } }
+                }
+                updated = updated.withBatchUpload(
+                    batch = batch,
+                    voLink = audioUpload.link,
+                    transcriptLink = transcriptUpload.link,
+                    text = text,
+                    cleanAudio = settings.autoCleanAudio
+                )
+                projectStore.save(updated)
+                syncProjectCollections(updated)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                val detail = error.message ?: "upload gagal"
+                val message = if (updated.isLongVideo) {
+                    "VO batch $batch jadi, tapi upload PromptDrop gagal: $detail"
+                } else {
+                    "VO jadi, tapi upload PromptDrop gagal: $detail"
+                }
+                finishAutoFlow(projectId, error = message)
+                autoNotice = "Auto: $message"
+                notify("Auto: $message")
+                return
+            }
         }
 
         val agyMode = settings.deliveryMode == "agy"
+        val arenaStep = if (updated.isLongVideo) 6 else 4
         updateAutoFlowStep(
-            projectId, 4,
+            projectId, arenaStep,
             if (agyMode) "Membuat link arena + menitipkan job ke agy" else "Membuat link arena"
         )
         autoNotice = "Auto: membuat link arena \"${updated.title}\"..."
         try {
-            val fullBlock = buildArenaBlock(updated.voLink, updated.masterPrompt)
+            val fullBlock = buildArenaBlock(updated.voLink, updated.voLink2, updated.masterPrompt)
             val arenaHash = fullBlock.sha256()
             val arenaLink = uploadArenaBlock(updated)
             updated = updated.copy(
@@ -787,7 +963,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     title = updated.title,
                     block = fullBlock,
                     voLink = updated.voLink,
-                    transcriptLink = updated.transcriptLink
+                    transcriptLink = updated.transcriptLink,
+                    voLink2 = updated.voLink2,
+                    transcriptLink2 = updated.transcriptLink2
                 )
                 updated = updated.copy(agyJobId = agyJob.id, updatedAt = System.currentTimeMillis())
             }
@@ -807,9 +985,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 val sendText = buildLinkMessage(arenaLink, settings.linkSuffix)
                 val telegramNote = sendTelegramArenaText(projectId, sendText)
-                autoNotice = "Auto selesai: \"${updated.title}\" (VO + transkrip + link arena siap)."
+                autoNotice = if (updated.isLongVideo) {
+                    "Auto selesai: \"${updated.title}\" (VO 1 + VO 2 + transkrip + link arena siap)."
+                } else {
+                    "Auto selesai: \"${updated.title}\" (VO + transkrip + link arena siap)."
+                }
                 notify(
-                    "Auto: \"${updated.title}\" siap (VO + transkrip + link arena)." +
+                    "Auto: \"${updated.title}\" siap." +
                         if (telegramNote != null) " Telegram: $telegramNote" else ""
                 )
             }
@@ -833,8 +1015,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             notify("Kunci sinkron PromptDrop belum diisi di Pengaturan.")
             return
         }
-        if (project.voLink.isBlank() || project.masterPrompt.isBlank()) {
-            notify("VO/master prompt belum siap untuk disetor ke agy.")
+        if (project.voLink.isBlank() || project.masterPrompt.isBlank() ||
+            (project.isLongVideo && project.voLink2.isBlank())
+        ) {
+            notify(
+                if (project.isLongVideo) "VO batch 1/2 atau master prompt belum siap untuk disetor ke agy."
+                else "VO/master prompt belum siap untuk disetor ke agy."
+            )
             return
         }
         agySubmitBusy = true
@@ -844,9 +1031,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     baseUrl = base,
                     syncKey = syncKey,
                     title = project.title,
-                    block = buildArenaBlock(project.voLink, project.masterPrompt),
+                    block = buildArenaBlock(project.voLink, project.voLink2, project.masterPrompt),
                     voLink = project.voLink,
-                    transcriptLink = project.transcriptLink
+                    transcriptLink = project.transcriptLink,
+                    voLink2 = project.voLink2,
+                    transcriptLink2 = project.transcriptLink2
                 )
                 val updated = project.copy(
                     agyJobId = job.id,
@@ -955,7 +1144,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun uploadArenaBlock(project: Project): String {
-        val fullBlock = buildArenaBlock(project.voLink, project.masterPrompt)
+        val fullBlock = buildArenaBlock(project.voLink, project.voLink2, project.masterPrompt)
         val file = File(app.cacheDir, "arena-${project.id}.txt")
         withContext(Dispatchers.IO) { file.writeText(fullBlock + "\r\n") }
         val pdBase = Http.normalizeBase(settings.promptDropBase)
@@ -984,8 +1173,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun ensureArenaLink(force: Boolean = false) {
         val project = current ?: return
-        if (project.voLink.isBlank() || project.masterPrompt.isBlank()) return
-        val fullBlock = buildArenaBlock(project.voLink, project.masterPrompt)
+        if (project.voLink.isBlank() || project.masterPrompt.isBlank() ||
+            (project.isLongVideo && project.voLink2.isBlank())
+        ) return
+        val fullBlock = buildArenaBlock(project.voLink, project.voLink2, project.masterPrompt)
         val hash = fullBlock.sha256()
         val pdBase = Http.normalizeBase(settings.promptDropBase)
         val pdKey = settings.promptDropSyncKey.trim()
@@ -1035,6 +1226,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }.getOrDefault(false)
     }
 
+    private fun isBatchAudioReady(project: Project, batch: Int): Boolean {
+        val text = project.narrationForBatch(batch).trim()
+        if (text.isBlank()) return false
+        val hash = text.sha256()
+        val localPath = if (batch == 2) project.audioFile2 else project.audioFile
+        val localHash = if (batch == 2) project.audioTextHash2 else project.audioTextHash
+        if (localPath.isNotBlank() && File(localPath).exists() && localHash == hash) return true
+        val voLink = if (batch == 2) project.voLink2 else project.voLink
+        val transcriptHash = if (batch == 2) project.transcriptTextHash2 else project.transcriptTextHash
+        return voLink.isNotBlank() && (localHash == hash || transcriptHash == hash)
+    }
+
     fun synthesize() {
         if (busy != null) return
         val project = current ?: return
@@ -1042,9 +1245,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             notify("Auto sedang membuat VO untuk project ini. Tunggu sampai selesai.")
             return
         }
-        val text = project.narration.trim()
-        if (text.isEmpty()) {
-            notify("Narasi masih kosong.")
+        val batchCount = project.voBatchCount
+        val texts = (1..batchCount).map { project.narrationForBatch(it).trim() }
+        val missing = texts.indexOfFirst { it.isBlank() }
+        if (missing >= 0) {
+            notify(
+                if (project.isLongVideo) "Narator batch ${missing + 1} masih kosong."
+                else "Narasi masih kosong."
+            )
             return
         }
         if (settings.apiKey.isBlank()) {
@@ -1053,36 +1261,59 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
         val model = project.ttsModel.ifBlank { settings.ttsModel }
         val voice = project.voice.ifBlank { settings.voice }
+        val ready = (1..batchCount).map { isBatchAudioReady(project, it) }
+        // Bila semua batch sudah siap, tombol berarti buat ulang semuanya.
+        // Bila baru batch 1 yang siap (mis. auto gagal di batch 2), batch 1
+        // tidak di-generate ulang; cukup tunggu sisa jeda lalu batch 2.
+        val regenerateAll = ready.all { it }
 
         ttsError = null
-        busy = "Menyintesis VO Gemini..."
+        busy = if (project.isLongVideo) "Menyintesis VO batch 1..." else "Menyintesis VO Gemini..."
         viewModelScope.launch {
+            var updated = project
+            var generatedAny = false
             try {
-                val bytes = ttsClient.synthesize(
-                    baseUrl = settings.routerBase,
-                    apiKey = settings.apiKey,
-                    modelBase = model,
-                    voice = voice,
-                    text = text,
-                    language = settings.language
-                )
-                withContext(Dispatchers.IO) {
-                    projectStore.audioFile(project.id).writeBytes(bytes)
-                }
-                val file = projectStore.audioFile(project.id)
-                update {
-                    it.copy(
-                        audioFile = file.absolutePath,
-                        audioBytes = bytes.size.toLong(),
-                        audioAt = System.currentTimeMillis(),
-                        audioModel = model,
-                        audioVoice = voice,
-                        audioTextHash = text.sha256()
+                for (batch in 1..batchCount) {
+                    if (!regenerateAll && ready[batch - 1]) continue
+                    if (batch == 2) {
+                        waitForVoBatchDelay(updated.voBatch1CompletedAt) { remaining ->
+                            busy = "Jeda VO batch 2 · ${formatCountdown(remaining)}"
+                        }
+                    }
+                    busy = if (updated.isLongVideo) {
+                        "Menyintesis VO batch $batch..."
+                    } else {
+                        "Menyintesis VO Gemini..."
+                    }
+                    val text = texts[batch - 1]
+                    val bytes = ttsClient.synthesize(
+                        baseUrl = settings.routerBase,
+                        apiKey = settings.apiKey,
+                        modelBase = model,
+                        voice = voice,
+                        text = text,
+                        language = settings.language
                     )
+                    val file = projectStore.audioFile(updated.id, batch)
+                    withContext(Dispatchers.IO) { file.writeBytes(bytes) }
+                    updated = updated.withBatchAudio(batch, file, bytes, model, voice, text)
+                    // Audio lokal baru belum ter-upload; link arena lama tidak
+                    // lagi mewakili pasangan VO terbaru sampai upload ulang.
+                    updated = updated.copy(arenaLink = "", arenaLinkHash = "")
+                    projectStore.save(updated)
+                    syncProjectCollections(updated)
+                    generatedAny = true
                 }
-                saveNow()
                 ttsError = null
-                notify("VO selesai (" + formatBytes(bytes.size.toLong()) + ").")
+                notify(
+                    when {
+                        updated.isLongVideo && generatedAny -> "VO batch 1 + batch 2 selesai. Upload keduanya untuk membuat link arena."
+                        updated.isLongVideo -> "VO batch 1 + batch 2 sudah siap."
+                        else -> "VO selesai (${formatBytes(updated.audioBytes)})."
+                    }
+                )
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
                 val message = error.message ?: "TTS gagal."
                 ttsError = message
@@ -1100,14 +1331,35 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             notify("Auto sedang memproses project ini. Tunggu sampai selesai.")
             return
         }
-        val audio = File(project.audioFile)
-        if (project.audioFile.isBlank() || !audio.exists()) {
-            notify("Buat VO dulu sebelum upload.")
-            return
-        }
-        if (project.narration.isBlank()) {
-            notify("Narasi masih kosong.")
-            return
+        val batchCount = project.voBatchCount
+        for (batch in 1..batchCount) {
+            val text = project.narrationForBatch(batch).trim()
+            if (text.isBlank()) {
+                notify(
+                    if (project.isLongVideo) "Narator batch $batch masih kosong."
+                    else "Narasi masih kosong."
+                )
+                return
+            }
+            val localPath = if (batch == 2) project.audioFile2 else project.audioFile
+            val localHash = if (batch == 2) project.audioTextHash2 else project.audioTextHash
+            val voLink = if (batch == 2) project.voLink2 else project.voLink
+            val transcriptLink = if (batch == 2) project.transcriptLink2 else project.transcriptLink
+            val transcriptHash = if (batch == 2) project.transcriptTextHash2 else project.transcriptTextHash
+            val alreadyUploaded = voLink.isNotBlank() && transcriptLink.isNotBlank() &&
+                transcriptHash == text.sha256()
+            val localReady = localPath.isNotBlank() && File(localPath).exists() &&
+                localHash == text.sha256()
+            if (!alreadyUploaded && !localReady) {
+                notify(
+                    if (project.isLongVideo) {
+                        "VO batch $batch belum siap atau naratornya berubah. Buat VO dulu."
+                    } else {
+                        "Buat VO dulu sebelum upload."
+                    }
+                )
+                return
+            }
         }
 
         val pdBase = Http.normalizeBase(settings.promptDropBase)
@@ -1115,84 +1367,112 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val usePromptDrop = pdBase.isNotBlank() && pdKey.isNotBlank()
         busy = if (usePromptDrop) "Mengunggah VO ke PromptDrop..." else "Mengunggah VO ke GetShared..."
         viewModelScope.launch {
+            var updated = project
             try {
                 var verified = true
-                if (usePromptDrop) {
-                    val audioResult = promptDropClient.uploadFile(
-                        baseUrl = pdBase,
-                        syncKey = pdKey,
-                        file = audio,
-                        displayName = slugify(project.title) + ".wav",
-                        mime = "audio/wav"
-                    )
-                    update { it.copy(voLink = audioResult.link) }
-                    saveNow()
-
-                    busy = "Mengunggah transkrip..."
-                    val transcript = File(app.cacheDir, slugify(project.title) + "-transcript.txt")
-                    val transcriptResult = try {
-                        withContext(Dispatchers.IO) { transcript.writeText(project.narration + "\r\n") }
-                        promptDropClient.uploadFile(
+                for (batch in 1..batchCount) {
+                    val text = updated.narrationForBatch(batch).trim()
+                    val localPath = if (batch == 2) updated.audioFile2 else updated.audioFile
+                    val voLink = if (batch == 2) updated.voLink2 else updated.voLink
+                    val transcriptLink = if (batch == 2) updated.transcriptLink2 else updated.transcriptLink
+                    val transcriptHash = if (batch == 2) {
+                        updated.transcriptTextHash2
+                    } else {
+                        updated.transcriptTextHash
+                    }
+                    if (voLink.isNotBlank() && transcriptLink.isNotBlank() &&
+                        transcriptHash == text.sha256() &&
+                        (localPath.isBlank() || !File(localPath).exists())
+                    ) {
+                        continue
+                    }
+                    val audio = File(localPath)
+                    busy = if (updated.isLongVideo) {
+                        "Mengunggah VO batch $batch..."
+                    } else if (usePromptDrop) {
+                        "Mengunggah VO ke PromptDrop..."
+                    } else {
+                        "Mengunggah VO ke GetShared..."
+                    }
+                    val audioName = batchAudioDisplayName(updated, batch)
+                    val audioResult = if (usePromptDrop) {
+                        val result = promptDropClient.uploadFile(
                             baseUrl = pdBase,
                             syncKey = pdKey,
-                            file = transcript,
-                            displayName = transcript.name,
-                            mime = "text/plain"
+                            file = audio,
+                            displayName = audioName,
+                            mime = "audio/wav"
                         )
-                    } finally {
-                        withContext(Dispatchers.IO) { transcript.delete() }
-                    }
-                    update {
-                        it.copy(
-                            transcriptLink = transcriptResult.link,
-                            transcriptTextHash = project.narration.sha256()
-                        )
-                    }
-                    saveNow()
-                } else {
-                    val audioResult = getSharedClient.upload(
-                        file = audio,
-                        displayName = slugify(project.title) + ".wav",
-                        email = settings.email,
-                        mime = "audio/wav"
-                    )
-                    update { it.copy(voLink = audioResult.link) }
-                    saveNow()
-
-                    busy = "Mengunggah transkrip..."
-                    val transcript = File(app.cacheDir, slugify(project.title) + "-transcript.txt")
-                    withContext(Dispatchers.IO) { transcript.writeText(project.narration + "\r\n") }
-                    val transcriptResult = try {
-                        getSharedClient.upload(
-                            file = transcript,
-                            displayName = transcript.name,
+                        result.link to true
+                    } else {
+                        val result = getSharedClient.upload(
+                            file = audio,
+                            displayName = audioName,
                             email = settings.email,
-                            mime = "text/plain"
+                            mime = "audio/wav"
                         )
+                        result.link to result.verified
+                    }
+                    verified = verified && audioResult.second
+
+                    busy = if (updated.isLongVideo) {
+                        "Mengunggah transkrip batch $batch..."
+                    } else {
+                        "Mengunggah transkrip..."
+                    }
+                    val transcriptName = batchTranscriptDisplayName(updated, batch)
+                    val transcript = File(app.cacheDir, transcriptName)
+                    val transcriptResult = try {
+                        withContext(Dispatchers.IO) { transcript.writeText(text + "\r\n") }
+                        if (usePromptDrop) {
+                            val result = promptDropClient.uploadFile(
+                                baseUrl = pdBase,
+                                syncKey = pdKey,
+                                file = transcript,
+                                displayName = transcriptName,
+                                mime = "text/plain"
+                            )
+                            result.link to true
+                        } else {
+                            val result = getSharedClient.upload(
+                                file = transcript,
+                                displayName = transcriptName,
+                                email = settings.email,
+                                mime = "text/plain"
+                            )
+                            result.link to result.verified
+                        }
                     } finally {
                         withContext(Dispatchers.IO) { transcript.delete() }
                     }
-                    update {
-                        it.copy(
-                            transcriptLink = transcriptResult.link,
-                            transcriptTextHash = project.narration.sha256()
-                        )
-                    }
-                    saveNow()
-                    verified = audioResult.verified && transcriptResult.verified
+                    verified = verified && transcriptResult.second
+                    updated = updated.withBatchUpload(
+                        batch = batch,
+                        voLink = audioResult.first,
+                        transcriptLink = transcriptResult.first,
+                        text = text,
+                        cleanAudio = false
+                    ).copy(arenaLink = "", arenaLinkHash = "")
+                    projectStore.save(updated)
+                    syncProjectCollections(updated)
                 }
 
                 if (settings.autoCleanAudio) {
-                    cleanUploadedAudioFor(project.id)
+                    cleanUploadedAudioFor(updated.id)
                     refreshStorageInfo()
                 }
                 notify(
                     when {
+                        updated.isLongVideo && usePromptDrop -> "VO 1 + VO 2 + transkrip terupload ke PromptDrop."
+                        updated.isLongVideo && verified -> "VO 1 + VO 2 + transkrip terupload."
+                        updated.isLongVideo -> "Terupload, tapi verifikasi unduhan gagal."
                         usePromptDrop -> "VO + transkrip terupload ke PromptDrop."
                         verified -> "VO + transkrip terupload."
                         else -> "Terupload, tapi verifikasi unduhan gagal."
                     }
                 )
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
                 notify(error.message ?: "Upload gagal.")
             } finally {

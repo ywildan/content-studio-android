@@ -351,16 +351,28 @@ private fun AutoProgressDialog(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val sendText = buildLinkMessage(flow.arenaLink, linkSuffix)
-    val steps = listOf(
-        "Mengecek 9Router",
-        "Membuat VO (Gemini TTS)",
-        "Upload VO + transkrip",
-        if (flow.agyJobId.isNotBlank() || viewModel.settings.deliveryMode == "agy") {
-            "Link arena + titip job ke agy"
-        } else {
-            "Membuat link arena"
-        }
-    )
+    val arenaStep = if (flow.agyJobId.isNotBlank() || viewModel.settings.deliveryMode == "agy") {
+        "Link arena + titip job ke agy"
+    } else {
+        "Membuat link arena"
+    }
+    val steps = if (flow.videoFormat.equals("long", ignoreCase = true)) {
+        listOf(
+            "Mengecek 9Router",
+            "Membuat VO batch 1",
+            "Upload VO + transkrip batch 1",
+            "Jeda 2 menit",
+            "VO + upload batch 2",
+            arenaStep
+        )
+    } else {
+        listOf(
+            "Mengecek 9Router",
+            "Membuat VO (Gemini TTS)",
+            "Upload VO + transkrip",
+            arenaStep
+        )
+    }
     var visible by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     var pendingCloseAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -490,7 +502,7 @@ private fun AutoProgressDialog(
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                StaggerReveal(visible, 5) {
+                StaggerReveal(visible, steps.size + 1) {
                 Column {
                 when {
                     flow.running -> {

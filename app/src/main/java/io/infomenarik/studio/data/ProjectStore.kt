@@ -27,8 +27,10 @@ class ProjectStore(context: Context) {
 
     fun delete(project: Project) {
         File(dir, project.id + ".json").delete()
-        audioFile(project.id).delete()
+        audioFile(project.id, 1).delete()
+        audioFile(project.id, 2).delete()
     }
 
-    fun audioFile(id: String): File = File(dir, "$id.wav")
+    fun audioFile(id: String, batch: Int = 1): File =
+        File(dir, if (batch == 2) "$id-batch2.wav" else "$id.wav")
 }

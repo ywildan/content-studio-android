@@ -328,7 +328,7 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Aktifkan auto project", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "Entri baru di PromptDrop (master prompt + narator) otomatis jadi project baru, dibuatkan VO, lalu VO + transkrip diunggah ke PromptDrop.",
+                        "Shorts: master prompt + narator jadi satu VO. Video panjang: master prompt + narator batch 1/2 dibuatkan VO 1, jeda 2 menit, lalu VO 2; semua VO + transkrip diunggah ke PromptDrop.",
                         style = MaterialTheme.typography.bodySmall,
                         color = StudioColors.Muted
                     )

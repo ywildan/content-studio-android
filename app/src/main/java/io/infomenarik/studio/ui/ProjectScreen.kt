@@ -144,6 +144,10 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
     val routerState = viewModel.routerState
     var title by rememberSaveable(project.id) { mutableStateOf(project.title) }
     var narration by rememberSaveable(project.id) { mutableStateOf(project.narration) }
+    var narrationBatch2 by rememberSaveable(project.id) { mutableStateOf(project.narrationBatch2) }
+    var videoFormat by rememberSaveable(project.id) {
+        mutableStateOf(if (project.isLongVideo) "long" else "short")
+    }
     var masterPrompt by rememberSaveable(project.id) { mutableStateOf(project.masterPrompt) }
     var promptNarration by rememberSaveable(project.id) { mutableStateOf(project.promptNarration) }
     var showOptional by rememberSaveable(project.id) { mutableStateOf(project.promptNarration.isNotBlank()) }
@@ -153,6 +157,8 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
             it.copy(
                 title = title,
                 narration = narration,
+                narrationBatch2 = narrationBatch2,
+                videoFormat = videoFormat,
                 masterPrompt = masterPrompt,
                 promptNarration = promptNarration
             )
@@ -223,7 +229,7 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
 
         Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            FieldLabel("Narasi / Voice-over")
+            FieldLabel(if (videoFormat == "long") "Narator batch 1 / VO 1" else "Narasi / Voice-over")
             Spacer(Modifier.weight(1f))
             Text(
                 "${narration.wordCount()} kata · ±${narration.estimatedSeconds()} detik",
@@ -241,6 +247,52 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             placeholder = { Text("Tempel narasi dari ChatGPT di sini...") }
         )
+
+        if (videoFormat == "long") {
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                FieldLabel("Narator batch 2 / VO 2")
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "${narrationBatch2.wordCount()} kata · ±${narrationBatch2.estimatedSeconds()} detik",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioColors.Muted
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = narrationBatch2,
+                onValueChange = { narrationBatch2 = it; persist() },
+                modifier = Modifier.fillMaxWidth().scrollOnFocus(),
+                minLines = 3,
+                maxLines = 6,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                placeholder = { Text("Lanjutan narator batch 1, tanpa label Batch 2...") }
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "VO batch 2 dibuat 2 menit setelah batch 1 selesai. Hasilnya link vo 1 + link vo 2.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioColors.Muted
+            )
+            TextButton(onClick = {
+                narrationBatch2 = ""
+                videoFormat = "short"
+                persist()
+            }) {
+                Text("Kembali ke Shorts (1 batch)")
+            }
+        } else {
+            Spacer(Modifier.height(8.dp))
+            SecondaryButton(
+                text = "Video panjang: tambah narator batch 2",
+                onClick = {
+                    videoFormat = "long"
+                    persist()
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
 
         Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -295,11 +347,18 @@ private fun StepScript(viewModel: StudioViewModel, project: Project) {
 
     Spacer(Modifier.height(12.dp))
     val warnings = buildList {
-        if (narration.isBlank()) add("Narasi masih kosong.")
+        if (narration.isBlank()) {
+            add(if (videoFormat == "long") "Narator batch 1 masih kosong." else "Narasi masih kosong.")
+        }
+        if (videoFormat == "long" && narrationBatch2.isBlank()) {
+            add("Narator batch 2 masih kosong.")
+        }
         if (masterPrompt.isBlank()) add("Master prompt arena masih kosong.")
-        val words = narration.wordCount()
-        if (words in 1..99) add("Narasi masih pendek ($words kata). Target 110-150 kata.")
-        if (words > 180) add("Narasi panjang ($words kata), bisa lewat 60 detik.")
+        if (videoFormat != "long") {
+            val words = narration.wordCount()
+            if (words in 1..99) add("Narasi masih pendek ($words kata). Target 110-150 kata.")
+            if (words > 180) add("Narasi panjang ($words kata), bisa lewat 60 detik.")
+        }
     }
     WarningBox(warnings)
 
@@ -389,9 +448,15 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
     val busy = viewModel.busy != null
     val autoWorking = viewModel.autoProjectId == project.id
     val audioExists = project.audioFile.isNotBlank() && File(project.audioFile).exists()
+    val audio2Exists = project.audioFile2.isNotBlank() && File(project.audioFile2).exists()
     val narrationHash = project.narration.sha256()
+    val narration2Hash = project.narrationBatch2.sha256()
     val staleAudio = project.audioTextHash.isNotBlank() && project.audioTextHash != narrationHash
+    val staleAudio2 = project.isLongVideo && project.audioTextHash2.isNotBlank() &&
+        project.audioTextHash2 != narration2Hash
     val staleTranscript = project.transcriptTextHash.isNotBlank() && project.transcriptTextHash != narrationHash
+    val staleTranscript2 = project.isLongVideo && project.transcriptTextHash2.isNotBlank() &&
+        project.transcriptTextHash2 != narration2Hash
     val apiKey = viewModel.settings.apiKey
     val keyBlank = apiKey.isBlank()
 
@@ -435,7 +500,7 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "Menyintesis VO... jangan tutup layar.",
+                "${viewModel.busy ?: "Menyintesis VO..."} Jangan tutup layar.",
                 style = MaterialTheme.typography.bodySmall,
                 color = StudioColors.Muted
             )
@@ -503,7 +568,11 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
         PrimaryButton(
             text = when {
                 autoWorking -> "Auto sedang membuat VO..."
-                busy -> "Menyintesis..."
+                busy -> viewModel.busy ?: "Menyintesis..."
+                project.isLongVideo && audioExists && audio2Exists -> "Buat ulang VO 1 + VO 2"
+                project.isLongVideo && (audioExists || project.voLink.isNotBlank()) &&
+                    !audio2Exists && project.voLink2.isBlank() -> "Buat VO batch 2"
+                project.isLongVideo -> "Buat VO 1 + jeda 2 menit + VO 2"
                 audioExists -> "Buat ulang VO"
                 else -> "Buat VO"
             },
@@ -513,28 +582,41 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
         )
         Spacer(Modifier.height(8.dp))
         SecondaryButton(
-            text = if (autoWorking) "Auto sedang memproses..." else "Upload VO + transkrip",
+            text = when {
+                autoWorking -> "Auto sedang memproses..."
+                project.isLongVideo -> "Upload VO 1 + VO 2 + transkrip"
+                else -> "Upload VO + transkrip"
+            },
             onClick = { viewModel.uploadVoAndTranscript() },
             modifier = Modifier.fillMaxWidth(),
-            enabled = !busy && !autoWorking && audioExists
+            enabled = !busy && !autoWorking && (audioExists || audio2Exists)
         )
 
-        if (project.narration.isBlank()) {
+        if (project.narration.isBlank() || (project.isLongVideo && project.narrationBatch2.isBlank())) {
             Spacer(Modifier.height(10.dp))
-            WarningBox(listOf("Narasi masih kosong. Kembali ke tahap Naskah."))
+            WarningBox(
+                listOf(
+                    if (project.isLongVideo) {
+                        "Narator batch 1/2 belum lengkap. Kembali ke tahap Naskah."
+                    } else {
+                        "Narasi masih kosong. Kembali ke tahap Naskah."
+                    }
+                )
+            )
         }
-        if (staleAudio) {
+        if (staleAudio || staleAudio2) {
             Spacer(Modifier.height(10.dp))
-            WarningBox(listOf("Narasi berubah setelah VO dibuat. Buat ulang VO supaya sinkron."))
+            WarningBox(listOf("Narator berubah setelah VO dibuat. Buat ulang VO supaya sinkron."))
         }
-        if (staleTranscript) {
+        if (staleTranscript || staleTranscript2) {
             Spacer(Modifier.height(10.dp))
-            WarningBox(listOf("Transkrip berbeda dari narasi terbaru. Upload VO + transkrip lagi."))
+            WarningBox(listOf("Transkrip berbeda dari narator terbaru. Upload VO + transkrip lagi."))
         }
     }
 
     if (audioExists) {
         Spacer(Modifier.height(12.dp))
+        if (project.isLongVideo) FieldLabel("VO batch 1")
         AudioPlayer(
             path = project.audioFile,
             version = project.audioAt
@@ -547,13 +629,38 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
         )
     }
 
+    if (project.isLongVideo && audio2Exists) {
+        Spacer(Modifier.height(12.dp))
+        FieldLabel("VO batch 2")
+        AudioPlayer(
+            path = project.audioFile2,
+            version = project.audioAt2
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "${formatBytes(project.audioBytes2)} · ${project.audioModel.ifBlank { "VO" }}",
+            style = MaterialTheme.typography.bodySmall,
+            color = StudioColors.Muted
+        )
+    }
+
     Spacer(Modifier.height(12.dp))
     SectionCard {
         FieldLabel("Link hasil upload")
         Spacer(Modifier.height(6.dp))
-        LinkRow("Link VO", project.voLink) { text -> copy(text) }
-        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        LinkRow("Link transkrip", project.transcriptLink) { text -> copy(text) }
+        if (project.isLongVideo) {
+            LinkRow("Link VO 1", project.voLink) { text -> copy(text) }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            LinkRow("Link VO 2", project.voLink2) { text -> copy(text) }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            LinkRow("Link transkrip 1", project.transcriptLink) { text -> copy(text) }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            LinkRow("Link transkrip 2", project.transcriptLink2) { text -> copy(text) }
+        } else {
+            LinkRow("Link VO", project.voLink) { text -> copy(text) }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            LinkRow("Link transkrip", project.transcriptLink) { text -> copy(text) }
+        }
     }
 
     Spacer(Modifier.height(12.dp))
@@ -580,7 +687,7 @@ private fun StepVoice(viewModel: StudioViewModel, project: Project) {
 private fun StepArena(viewModel: StudioViewModel, project: Project) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    val fullBlock = buildArenaBlock(project.voLink, project.masterPrompt)
+    val fullBlock = buildArenaBlock(project.voLink, project.voLink2, project.masterPrompt)
     val blockHash = fullBlock.sha256()
     val linkFresh = project.arenaLink.isNotBlank() && project.arenaLinkHash == blockHash
     val linkBusy = viewModel.arenaLinkBusy
@@ -596,13 +703,14 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
         viewModel.notify("Disalin.")
     }
 
-    LaunchedEffect(project.id, project.voLink, project.masterPrompt, project.arenaLinkHash) {
+    LaunchedEffect(project.id, project.voLink, project.voLink2, project.masterPrompt, project.arenaLinkHash) {
         val pdBase = Http.normalizeBase(viewModel.settings.promptDropBase)
         val pdKey = viewModel.settings.promptDropSyncKey.trim()
         val usePromptDrop = pdBase.isNotBlank() && pdKey.isNotBlank()
         val linkNeedsPromptDrop = usePromptDrop && project.arenaLink.isNotBlank() &&
             !project.arenaLink.startsWith(pdBase)
         if (project.voLink.isNotBlank() && project.masterPrompt.isNotBlank() &&
+            (!project.isLongVideo || project.voLink2.isNotBlank()) &&
             (project.arenaLinkHash != blockHash || linkNeedsPromptDrop)
         ) {
             viewModel.ensureArenaLink()
@@ -611,11 +719,16 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
 
     val warnings = buildList {
         if (project.voLink.isBlank()) add("Link VO belum ada. Upload VO dulu di tahap Voice-over.")
+        if (project.isLongVideo && project.voLink2.isBlank()) {
+            add("Link VO 2 belum ada. Selesaikan batch 2 di tahap Voice-over.")
+        }
         if (project.masterPrompt.isBlank()) add("Master prompt arena masih kosong.")
         if (fullBlock.isNotBlank() && fullBlock.wordCount() in 1..599) {
             add("Prompt terlihat pendek (${fullBlock.wordCount()} kata). Biasanya 1800-2600 kata.")
         }
-        if (fullBlock.isNotBlank() && !Regex("9\\s*:\\s*16").containsMatchIn(fullBlock)) {
+        if (!project.isLongVideo && fullBlock.isNotBlank() &&
+            !Regex("9\\s*:\\s*16").containsMatchIn(fullBlock)
+        ) {
             add("Prompt belum menyebut rasio 9:16.")
         }
         if (fullBlock.isNotBlank() && !fullBlock.contains("1080")) add("Prompt belum menyebut resolusi 1080.")
@@ -633,7 +746,11 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
             Column(modifier = Modifier.weight(1f)) {
                 FieldLabel("Link untuk arena.ai")
                 Text(
-                    "Satu link berisi link VO + master prompt",
+                    if (project.isLongVideo) {
+                        "Satu link berisi link vo 1 + link vo 2 + master prompt"
+                    } else {
+                        "Satu link berisi link VO + master prompt"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = StudioColors.Muted
                 )
@@ -654,9 +771,14 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
         }
         Spacer(Modifier.height(10.dp))
         when {
-            project.voLink.isBlank() || project.masterPrompt.isBlank() -> {
+            project.voLink.isBlank() || project.masterPrompt.isBlank() ||
+                (project.isLongVideo && project.voLink2.isBlank()) -> {
                 Text(
-                    "Link arena dibuat otomatis setelah link VO dan master prompt tersedia.",
+                    if (project.isLongVideo) {
+                        "Link arena dibuat otomatis setelah link VO 1, link VO 2, dan master prompt tersedia."
+                    } else {
+                        "Link arena dibuat otomatis setelah link VO dan master prompt tersedia."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = StudioColors.Muted
                 )
@@ -668,7 +790,11 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Membuat link arena... blok VO + master prompt di-upload.",
+                    if (project.isLongVideo) {
+                        "Membuat link arena... blok VO 1 + VO 2 + master prompt di-upload."
+                    } else {
+                        "Membuat link arena... blok VO + master prompt di-upload."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = StudioColors.Muted
                 )
@@ -694,7 +820,11 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Tempel pesan ini di arena.ai. Link VO dan master prompt lengkap ada di dalam link.",
+                    if (project.isLongVideo) {
+                        "Tempel pesan ini di arena.ai. Link vo 1, link vo 2, dan master prompt lengkap ada di dalam link."
+                    } else {
+                        "Tempel pesan ini di arena.ai. Link VO dan master prompt lengkap ada di dalam link."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = StudioColors.Muted
                 )
@@ -737,9 +867,19 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
 
     Spacer(Modifier.height(12.dp))
     SectionCard {
-        LinkRow("Link VO", project.voLink) { text -> copy(text) }
-        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        LinkRow("Link transkrip", project.transcriptLink) { text -> copy(text) }
+        if (project.isLongVideo) {
+            LinkRow("Link VO 1", project.voLink) { text -> copy(text) }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            LinkRow("Link VO 2", project.voLink2) { text -> copy(text) }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            LinkRow("Link transkrip 1", project.transcriptLink) { text -> copy(text) }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            LinkRow("Link transkrip 2", project.transcriptLink2) { text -> copy(text) }
+        } else {
+            LinkRow("Link VO", project.voLink) { text -> copy(text) }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            LinkRow("Link transkrip", project.transcriptLink) { text -> copy(text) }
+        }
     }
 
     Spacer(Modifier.height(12.dp))
@@ -781,8 +921,15 @@ private fun StepFinal(
 
     fun copyAll() {
         val text = buildList {
-            if (project.voLink.isNotBlank()) add("Link VO: " + project.voLink)
-            if (project.transcriptLink.isNotBlank()) add("Link transkrip: " + project.transcriptLink)
+            if (project.isLongVideo) {
+                if (project.voLink.isNotBlank()) add("link vo 1:" + project.voLink)
+                if (project.voLink2.isNotBlank()) add("link vo 2:" + project.voLink2)
+                if (project.transcriptLink.isNotBlank()) add("Link transkrip 1: " + project.transcriptLink)
+                if (project.transcriptLink2.isNotBlank()) add("Link transkrip 2: " + project.transcriptLink2)
+            } else {
+                if (project.voLink.isNotBlank()) add("Link VO: " + project.voLink)
+                if (project.transcriptLink.isNotBlank()) add("Link transkrip: " + project.transcriptLink)
+            }
             if (project.videoLink.isNotBlank()) add("Link video final: " + project.videoLink)
         }.joinToString("\n")
         if (text.isBlank()) {
@@ -866,14 +1013,36 @@ private fun StepFinal(
     SectionCard {
         FieldLabel("Ringkasan link")
         Spacer(Modifier.height(6.dp))
-        LinkRow("Link VO", project.voLink) { text ->
-            clipboard.setText(AnnotatedString(text))
-            viewModel.notify("Disalin.")
-        }
-        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        LinkRow("Link transkrip", project.transcriptLink) { text ->
-            clipboard.setText(AnnotatedString(text))
-            viewModel.notify("Disalin.")
+        if (project.isLongVideo) {
+            LinkRow("Link VO 1", project.voLink) { text ->
+                clipboard.setText(AnnotatedString(text))
+                viewModel.notify("Disalin.")
+            }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            LinkRow("Link VO 2", project.voLink2) { text ->
+                clipboard.setText(AnnotatedString(text))
+                viewModel.notify("Disalin.")
+            }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            LinkRow("Link transkrip 1", project.transcriptLink) { text ->
+                clipboard.setText(AnnotatedString(text))
+                viewModel.notify("Disalin.")
+            }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            LinkRow("Link transkrip 2", project.transcriptLink2) { text ->
+                clipboard.setText(AnnotatedString(text))
+                viewModel.notify("Disalin.")
+            }
+        } else {
+            LinkRow("Link VO", project.voLink) { text ->
+                clipboard.setText(AnnotatedString(text))
+                viewModel.notify("Disalin.")
+            }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            LinkRow("Link transkrip", project.transcriptLink) { text ->
+                clipboard.setText(AnnotatedString(text))
+                viewModel.notify("Disalin.")
+            }
         }
         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
         LinkRow("Link video", project.videoLink) { text ->

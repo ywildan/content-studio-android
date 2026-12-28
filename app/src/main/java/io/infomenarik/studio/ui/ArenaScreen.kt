@@ -56,7 +56,7 @@ fun ArenaScreen(viewModel: StudioViewModel, modifier: Modifier) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val appSettings = viewModel.settings
-    val block = buildArenaBlock(project.voLink, project.masterPrompt)
+    val block = buildArenaBlock(project.voLink, project.voLink2, project.masterPrompt)
     val arenaUrl = normalizeArenaUrl(appSettings.arenaUrl)
 
     var status by remember { mutableStateOf("Login di halaman ini, atur mode/model, lalu tap Isi & Kirim.") }
