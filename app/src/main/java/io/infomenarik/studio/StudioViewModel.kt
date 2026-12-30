@@ -11,7 +11,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.infomenarik.studio.data.AppSettings
 import io.infomenarik.studio.data.AutoFlowState
+import io.infomenarik.studio.data.PendingApproval
 import io.infomenarik.studio.data.Project
+import io.infomenarik.studio.data.duplicateTitleMatches
+import io.infomenarik.studio.data.mergeApprovalQueue
+import io.infomenarik.studio.data.recordApprovalDecision
+import io.infomenarik.studio.data.removeApproval
 import io.infomenarik.studio.data.ProjectStore
 import io.infomenarik.studio.data.SettingsStore
 import io.infomenarik.studio.data.StorageInfo
@@ -118,6 +123,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     var autoFlow by mutableStateOf<AutoFlowState?>(null)
         private set
 
+    var pendingApprovals by mutableStateOf(settingsStore.pendingApprovals())
+        private set
+
+    var approvalRetryBusy by mutableStateOf(false)
+        private set
+
+    val currentApproval: PendingApproval?
+        get() {
+            if (!settings.autoPromptDrop || autoProjectId != null) return null
+            if (settings.uiMode == "V2" && autoFlow != null) return null
+            return pendingApprovals.firstOrNull()
+        }
+
     var agyJobs by mutableStateOf<List<AgyJob>>(emptyList())
         private set
 
@@ -143,6 +161,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var saveJob: Job? = null
 
     init {
+        if (pendingApprovals.isNotEmpty()) {
+            autoNotice = "Menunggu persetujuanmu · ${pendingApprovals.size} entri PromptDrop belum di-generate."
+        }
         viewModelScope.launch {
             withContext(Dispatchers.IO) { cleanupStaleTempFiles() }
             if (settings.autoCleanAudio) cleanUploadedAudioFiles()
@@ -391,10 +412,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             previous.promptDropSyncKey != normalized.promptDropSyncKey
         if (promptDropChanged) {
             settingsStore.resetPromptDropState()
+            pendingApprovals = emptyList()
             autoNotice = null
         }
         if (!normalized.autoPromptDrop) {
-            autoNotice = null
+            autoNotice = if (pendingApprovals.isEmpty()) null else
+                "Auto nonaktif · ${pendingApprovals.size} entri tetap menunggu persetujuan."
         } else if (promptDropChanged || !previous.autoPromptDrop) {
             checkPromptDrop()
         }
@@ -569,28 +592,41 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val entries = promptDropClient.inbox(base, syncKey)
                 if (!settingsStore.isPromptDropBaselineDone()) {
-                    val ids = settingsStore.processedPromptIds().toMutableSet()
-                    entries.forEach { ids.add(it.id) }
-                    settingsStore.saveProcessedPromptIds(trimProcessed(ids))
+                    val ids = settingsStore.processedPromptIdList().toMutableList()
+                    entries.forEach { if (it.id !in ids) ids.add(it.id) }
+                    settingsStore.saveProcessedPromptIds(ids)
                     settingsStore.setPromptDropBaselineDone(true)
-                    autoNotice = "Auto aktif · menunggu entri baru PromptDrop."
+                    autoNotice = if (pendingApprovals.isEmpty()) {
+                        "Auto aktif · menunggu entri baru PromptDrop."
+                    } else {
+                        "Menunggu persetujuanmu · ${pendingApprovals.size} entri PromptDrop belum di-generate."
+                    }
                     return@launch
                 }
-                val processed = settingsStore.processedPromptIds()
-                val ready = entries
-                    .filter {
-                        it.hasMaster && it.hasNarator &&
-                            (!it.isLongVideo || it.hasNaratorBatch2) &&
-                            it.id !in processed
-                    }
+
+                val decided = settingsStore.processedPromptIds()
+                val queuedIds = pendingApprovals.map { it.entryId }.toSet()
+                val fresh = entries
+                    .filter { it.id !in decided && it.id !in queuedIds }
                     .sortedBy { it.createdAt.ifBlank { it.updatedAt } }
-                if (ready.isEmpty()) {
-                    if (autoNotice == null || autoNotice!!.startsWith("Auto aktif")) {
-                        autoNotice = "Auto aktif · menunggu entri baru PromptDrop."
+
+                if (fresh.isEmpty()) {
+                    autoNotice = if (pendingApprovals.isEmpty()) {
+                        if (autoNotice == null || autoNotice!!.startsWith("Auto aktif") ||
+                            autoNotice!!.startsWith("Menunggu persetujuanmu")
+                        ) {
+                            "Auto aktif · menunggu entri baru PromptDrop."
+                        } else {
+                            autoNotice
+                        }
+                    } else {
+                        "Menunggu persetujuanmu · ${pendingApprovals.size} entri PromptDrop belum di-generate."
                     }
                     return@launch
                 }
-                for (entry in ready) {
+
+                val incoming = mutableListOf<PendingApproval>()
+                for (entry in fresh) {
                     val latest = settings
                     if (!latest.autoPromptDrop ||
                         Http.normalizeBase(latest.promptDropBase) != base ||
@@ -599,43 +635,66 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         break
                     }
                     if (entry.id in settingsStore.processedPromptIds()) continue
-                    val content = try {
-                        promptDropClient.fetchContent(base, entry.id)
+                    if (pendingApprovals.any { it.entryId == entry.id }) continue
+
+                    val approval = try {
+                        val content = promptDropClient.fetchContent(base, entry.id)
+                        val master = content.master.trim()
+                        val narator = content.narator.trim()
+                        val naratorBatch2 = content.naratorBatch2.trim()
+                        if (isNeuralyStudioPackage(entry.title, master)) {
+                            val skipped = recordApprovalDecision(
+                                settingsStore.processedPromptIdList(), entry.id
+                            )
+                            settingsStore.saveProcessedPromptIds(skipped)
+                            autoNotice = "Auto: entri \"${entry.title.ifBlank { entry.id }}\" diabaikan karena paket order Neuraly Studio, bukan kiriman pribadi."
+                            continue
+                        }
+                        val problems = mutableListOf<String>()
+                        if (master.isBlank()) problems.add("master prompt kosong")
+                        if (narator.isBlank()) problems.add("narator kosong")
+                        if (content.isLongVideo && naratorBatch2.isBlank()) {
+                            problems.add("narator batch 2 kosong")
+                        }
+                        PendingApproval(
+                            entryId = entry.id,
+                            title = entry.title,
+                            createdAt = entry.createdAt,
+                            updatedAt = entry.updatedAt,
+                            source = entry.source,
+                            videoFormat = content.videoFormat.ifBlank { entry.videoFormat },
+                            master = master,
+                            narator = narator,
+                            naratorBatch2 = naratorBatch2,
+                            error = if (problems.isEmpty()) "" else
+                                "Entri belum bisa di-generate: ${problems.joinToString(", ")}."
+                        )
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
-                        autoNotice = "Auto: gagal mengambil entri ${entry.id}: ${error.message ?: "jaringan"}"
-                        continue
+                        PendingApproval(
+                            entryId = entry.id,
+                            title = entry.title,
+                            createdAt = entry.createdAt,
+                            updatedAt = entry.updatedAt,
+                            source = entry.source,
+                            videoFormat = entry.videoFormat,
+                            error = "Gagal mengambil isi entri: ${error.message ?: "jaringan"}"
+                        )
                     }
-                    val master = content.master.trim()
-                    val narator = content.narator.trim()
-                    val naratorBatch2 = content.naratorBatch2.trim()
-                    if (master.isBlank() || narator.isBlank()) continue
-                    if (content.isLongVideo && naratorBatch2.isBlank()) {
-                        autoNotice = "Auto: entri video panjang \"${entry.title.ifBlank { entry.id }}\" belum punya narator batch 2."
-                        continue
-                    }
-                    if (isNeuralyStudioPackage(entry.title, master)) {
-                        val skipped = settingsStore.processedPromptIds().toMutableSet()
-                        skipped.add(entry.id)
-                        settingsStore.saveProcessedPromptIds(trimProcessed(skipped))
-                        autoNotice = "Auto: entri \"${entry.title.ifBlank { entry.id }}\" diabaikan karena paket order Neuraly Studio, bukan kiriman pribadi."
-                        continue
-                    }
-                    val ids = settingsStore.processedPromptIds().toMutableSet()
-                    ids.add(entry.id)
-                    settingsStore.saveProcessedPromptIds(trimProcessed(ids))
-                    val project = createAutoProject(entry, master, narator, naratorBatch2, content.videoFormat)
-                    autoFlow = AutoFlowState(
-                        projectId = project.id,
-                        title = project.title,
-                        step = 1,
-                        label = "Mengecek 9Router",
-                        running = true,
-                        videoFormat = project.videoFormat
+                    incoming.add(approval)
+                }
+
+                if (incoming.isNotEmpty()) {
+                    pendingApprovals = mergeApprovalQueue(
+                        current = pendingApprovals,
+                        incoming = incoming,
+                        decidedIds = settingsStore.processedPromptIds()
                     )
-                    autoNotice = "Auto: memproses \"${project.title}\"..."
-                    processAutoProject(project.id)
+                    settingsStore.savePendingApprovals(pendingApprovals)
+                }
+                if (pendingApprovals.isNotEmpty()) {
+                    autoNotice = "Menunggu persetujuanmu · ${pendingApprovals.size} entri PromptDrop belum di-generate."
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -645,8 +704,147 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun trimProcessed(ids: Set<String>): Set<String> =
-        if (ids.size <= 400) ids else ids.toList().takeLast(400).toSet()
+    fun duplicateWarningFor(approval: PendingApproval): String? {
+        val matches = duplicateTitleMatches(
+            approval = approval,
+            queue = pendingApprovals,
+            projectTitles = projects.map { it.id to it.title },
+            jobTitles = agyJobs.map { "job agy ${it.id} (${agyStatusText(it.status)})" to it.title }
+        )
+        if (matches.isEmpty()) return null
+        return "Judul sama sudah ada: ${matches.joinToString("; ")}. " +
+            "Ini bisa jadi entry dobel. Tolak bila tidak mau render ulang."
+    }
+
+    private fun agyStatusText(status: String): String = when (status) {
+        "waiting" -> "menunggu agy"
+        "processing" -> "sedang dikerjakan agy"
+        "done" -> "selesai, belum di-upload"
+        "uploaded" -> "sudah di-upload"
+        "failed" -> "gagal"
+        "cancelled" -> "dibatalkan"
+        else -> status.ifBlank { "menunggu agy" }
+    }
+
+    fun rejectApproval(approval: PendingApproval) {
+        if (pendingApprovals.none { it.entryId == approval.entryId }) return
+        pendingApprovals = removeApproval(pendingApprovals, approval.entryId)
+        settingsStore.savePendingApprovals(pendingApprovals)
+        settingsStore.saveProcessedPromptIds(
+            recordApprovalDecision(settingsStore.processedPromptIdList(), approval.entryId)
+        )
+        autoNotice = if (pendingApprovals.isEmpty()) {
+            "Entri \"${approval.title.ifBlank { approval.entryId }}\" ditolak. Auto aktif · menunggu entri baru PromptDrop."
+        } else {
+            "Entri ditolak. Menunggu persetujuanmu · ${pendingApprovals.size} entri lagi."
+        }
+        notify("Entri ditolak, tidak di-generate.")
+    }
+
+    fun acceptApproval(approval: PendingApproval) {
+        if (!approval.canGenerate) {
+            notify("Entri ini belum bisa di-generate. Coba ambil lagi atau tolak.")
+            return
+        }
+        if (pendingApprovals.none { it.entryId == approval.entryId }) return
+        if (autoProjectId != null) {
+            notify("Auto sedang memproses project lain. Tunggu sampai selesai.")
+            return
+        }
+
+        // Catat keputusan dan keluarkan dari antrean sebelum pipeline jalan,
+        // supaya restart/sync berikutnya tidak memunculkan entry yang sama lagi.
+        pendingApprovals = removeApproval(pendingApprovals, approval.entryId)
+        settingsStore.savePendingApprovals(pendingApprovals)
+        settingsStore.saveProcessedPromptIds(
+            recordApprovalDecision(settingsStore.processedPromptIdList(), approval.entryId)
+        )
+
+        val entry = PromptDropEntry(
+            id = approval.entryId,
+            title = approval.title,
+            createdAt = approval.createdAt,
+            updatedAt = approval.updatedAt,
+            hasMaster = approval.master.isNotBlank(),
+            hasNarator = approval.narator.isNotBlank(),
+            hasNaratorBatch2 = approval.naratorBatch2.isNotBlank(),
+            videoFormat = approval.videoFormat,
+            source = approval.source
+        )
+        val project = createAutoProject(
+            entry = entry,
+            master = approval.master,
+            narator = approval.narator,
+            naratorBatch2 = approval.naratorBatch2,
+            videoFormat = approval.videoFormat
+        )
+        autoFlow = AutoFlowState(
+            projectId = project.id,
+            title = project.title,
+            step = 1,
+            label = "Mengecek 9Router",
+            running = true,
+            videoFormat = project.videoFormat
+        )
+        autoNotice = "Auto: memproses \"${project.title}\"..."
+        viewModelScope.launch { processAutoProject(project.id) }
+    }
+
+    fun retryApprovalContent(approval: PendingApproval) {
+        if (approvalRetryBusy) return
+        val base = Http.normalizeBase(settings.promptDropBase)
+        if (base.isBlank()) {
+            notify("URL PromptDrop belum diisi.")
+            return
+        }
+        approvalRetryBusy = true
+        viewModelScope.launch {
+            try {
+                val content = promptDropClient.fetchContent(base, approval.entryId)
+                val master = content.master.trim()
+                val narator = content.narator.trim()
+                val naratorBatch2 = content.naratorBatch2.trim()
+                if (isNeuralyStudioPackage(approval.title, master)) {
+                    pendingApprovals = removeApproval(pendingApprovals, approval.entryId)
+                    settingsStore.savePendingApprovals(pendingApprovals)
+                    settingsStore.saveProcessedPromptIds(
+                        recordApprovalDecision(settingsStore.processedPromptIdList(), approval.entryId)
+                    )
+                    autoNotice = "Auto: entri \"${approval.title.ifBlank { approval.entryId }}\" diabaikan karena paket order Neuraly Studio, bukan kiriman pribadi."
+                    return@launch
+                }
+                val problems = mutableListOf<String>()
+                if (master.isBlank()) problems.add("master prompt kosong")
+                if (narator.isBlank()) problems.add("narator kosong")
+                if (content.isLongVideo && naratorBatch2.isBlank()) {
+                    problems.add("narator batch 2 kosong")
+                }
+                pendingApprovals = pendingApprovals.map {
+                    if (it.entryId != approval.entryId) it else it.copy(
+                        videoFormat = content.videoFormat.ifBlank { it.videoFormat },
+                        master = master,
+                        narator = narator,
+                        naratorBatch2 = naratorBatch2,
+                        error = if (problems.isEmpty()) "" else
+                            "Entri belum bisa di-generate: ${problems.joinToString(", ")}."
+                    )
+                }
+                settingsStore.savePendingApprovals(pendingApprovals)
+                if (problems.isEmpty()) notify("Isi entri berhasil diambil. Sekarang bisa diterima.")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                pendingApprovals = pendingApprovals.map {
+                    if (it.entryId != approval.entryId) it else it.copy(
+                        error = "Gagal mengambil isi entri: ${error.message ?: "jaringan"}"
+                    )
+                }
+                settingsStore.savePendingApprovals(pendingApprovals)
+            } finally {
+                approvalRetryBusy = false
+            }
+        }
+    }
 
     private fun createAutoProject(
         entry: PromptDropEntry,

@@ -190,6 +190,8 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
                     !settings.autoPromptDrop -> "Auto PromptDrop nonaktif."
                     settings.promptDropSyncKey.isBlank() -> "Kunci sinkron APK belum diisi."
                     viewModel.autoFlow?.running == true -> viewModel.autoNotice ?: "Memproses kiriman neuraly..."
+                    viewModel.pendingApprovals.isNotEmpty() ->
+                        viewModel.autoNotice ?: "Menunggu persetujuanmu · ${viewModel.pendingApprovals.size} entri belum di-generate."
                     else -> viewModel.autoNotice ?: "Menunggu kiriman dari neuraly..."
                 },
                 style = MaterialTheme.typography.bodyMedium,
@@ -197,7 +199,7 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
             )
             if (!autoReady) {
                 Spacer(Modifier.height(8.dp))
-                WarningBox(listOf("Aktifkan PromptDrop Auto dan isi kunci sinkron APK di Pengaturan supaya kiriman dari neuraly diproses otomatis."))
+                WarningBox(listOf("Aktifkan PromptDrop Auto dan isi kunci sinkron APK di Pengaturan supaya entri baru muncul untuk kamu terima atau tolak sebelum generate."))
                 Spacer(Modifier.height(8.dp))
                 SecondaryButton(
                     text = "Buka Pengaturan",
@@ -207,7 +209,7 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
             } else {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Biarkan aplikasi terbuka di layar ini. Entri baru dari neuraly akan memunculkan popup progres sampai link arena siap.",
+                    "Biarkan aplikasi terbuka di layar ini. Entri baru akan memunculkan popup persetujuan dulu. Sesudah kamu terima, popup progres berjalan sampai link arena siap.",
                     style = MaterialTheme.typography.bodySmall,
                     color = StudioColors.Muted
                 )
@@ -323,7 +325,7 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
             }
             Spacer(Modifier.height(24.dp))
         } else {
-            InfoBox("Belum ada hasil. Kirim judul dari ChatGPT/neuraly dan tunggu popup progres muncul.")
+            InfoBox("Belum ada hasil. Kirim judul dari ChatGPT/neuraly dan tunggu popup persetujuan muncul.")
             Spacer(Modifier.height(24.dp))
         }
     }

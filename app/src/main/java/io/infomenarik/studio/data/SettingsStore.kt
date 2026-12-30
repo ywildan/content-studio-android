@@ -2,6 +2,8 @@ package io.infomenarik.studio.data
 
 import android.content.Context
 import io.infomenarik.studio.util.DEFAULT_LINK_SUFFIX
+import org.json.JSONArray
+import org.json.JSONObject
 
 const val DEFAULT_ROUTER_BASE = "https://router.neuraly.web.id"
 private const val LEGACY_ROUTER_BASE = "https://rmswh74.abc-tunnel.us"
@@ -90,11 +92,85 @@ class SettingsStore(context: Context) {
             .apply()
     }
 
-    fun processedPromptIds(): Set<String> =
-        prefs.getStringSet("promptDropProcessed", emptySet())?.toSet() ?: emptySet()
+    fun processedPromptIds(): Set<String> = processedPromptIdList().toSet()
 
-    fun saveProcessedPromptIds(ids: Set<String>) {
-        prefs.edit().putStringSet("promptDropProcessed", ids.toSet()).apply()
+    fun processedPromptIdList(): List<String> {
+        val ordered = prefs.getString("promptDropProcessedOrder", null)
+        if (!ordered.isNullOrBlank()) {
+            val parsed = runCatching {
+                val array = JSONArray(ordered)
+                buildList {
+                    for (index in 0 until array.length()) {
+                        val id = array.optString(index).trim()
+                        if (id.isNotBlank()) add(id)
+                    }
+                }
+            }.getOrDefault(emptyList())
+            if (parsed.isNotEmpty()) return parsed.distinct()
+        }
+        return prefs.getStringSet("promptDropProcessed", emptySet())
+            ?.filter { it.isNotBlank() }
+            ?.distinct()
+            ?: emptyList()
+    }
+
+    fun saveProcessedPromptIds(ids: Collection<String>) {
+        val ordered = ids.filter { it.isNotBlank() }.distinct()
+            .let { if (it.size <= 1000) it else it.takeLast(1000) }
+        prefs.edit()
+            .putString("promptDropProcessedOrder", JSONArray(ordered).toString())
+            .putStringSet("promptDropProcessed", ordered.toSet())
+            .apply()
+    }
+
+    fun pendingApprovals(): List<PendingApproval> {
+        val raw = prefs.getString("promptDropPendingApprovals", null) ?: return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val entryId = item.optString("entryId").trim()
+                    if (entryId.isBlank()) continue
+                    add(
+                        PendingApproval(
+                            entryId = entryId,
+                            title = item.optString("title"),
+                            createdAt = item.optString("createdAt"),
+                            updatedAt = item.optString("updatedAt"),
+                            source = item.optString("source"),
+                            videoFormat = item.optString("videoFormat", "short"),
+                            master = item.optString("master"),
+                            narator = item.optString("narator"),
+                            naratorBatch2 = item.optString("naratorBatch2"),
+                            error = item.optString("error"),
+                            queuedAt = item.optLong("queuedAt", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun savePendingApprovals(queue: List<PendingApproval>) {
+        val array = JSONArray()
+        queue.distinctBy { it.entryId }.forEach { item ->
+            array.put(
+                JSONObject()
+                    .put("entryId", item.entryId)
+                    .put("title", item.title)
+                    .put("createdAt", item.createdAt)
+                    .put("updatedAt", item.updatedAt)
+                    .put("source", item.source)
+                    .put("videoFormat", item.videoFormat)
+                    .put("master", item.master)
+                    .put("narator", item.narator)
+                    .put("naratorBatch2", item.naratorBatch2)
+                    .put("error", item.error)
+                    .put("queuedAt", item.queuedAt)
+            )
+        }
+        prefs.edit().putString("promptDropPendingApprovals", array.toString()).apply()
     }
 
     fun isPromptDropBaselineDone(): Boolean =
@@ -107,6 +183,8 @@ class SettingsStore(context: Context) {
     fun resetPromptDropState() {
         prefs.edit()
             .remove("promptDropProcessed")
+            .remove("promptDropProcessedOrder")
+            .remove("promptDropPendingApprovals")
             .putBoolean("promptDropBaselineDone", false)
             .apply()
     }

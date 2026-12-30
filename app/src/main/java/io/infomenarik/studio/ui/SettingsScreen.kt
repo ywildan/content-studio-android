@@ -288,7 +288,7 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "V1 = tampilan lengkap 4 tahap seperti sekarang. V2 = tampilan simpel; saat entri baru dari neuraly masuk, muncul popup progres sampai link arena siap dengan tombol Salin link + Buka arena.ai.",
+                "V1 = tampilan lengkap 4 tahap seperti sekarang. V2 = tampilan simpel; saat entri baru masuk, muncul popup Terima/Tolak dulu. Sesudah diterima, popup progres berjalan sampai link arena siap dengan tombol Salin link + Buka arena.ai.",
                 style = MaterialTheme.typography.bodySmall,
                 color = StudioColors.Muted
             )

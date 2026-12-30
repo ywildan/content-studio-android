@@ -24,7 +24,8 @@ data class PromptDropEntry(
     val hasNarator: Boolean,
     val hasNaratorBatch2: Boolean = false,
     val videoFormat: String = "short",
-    val voBatchDelaySeconds: Int = 0
+    val voBatchDelaySeconds: Int = 0,
+    val source: String = ""
 ) {
     val isLongVideo: Boolean
         get() = videoFormat.equals("long", ignoreCase = true) || hasNaratorBatch2
@@ -96,7 +97,8 @@ class PromptDropClient {
                                     item.optInt("naratorBatch2Chars", item.optInt("narator2Chars", 0)) > 0
                                 ),
                                 videoFormat = item.optString("videoFormat", "short"),
-                                voBatchDelaySeconds = item.optInt("voBatchDelaySeconds", 0)
+                                voBatchDelaySeconds = item.optInt("voBatchDelaySeconds", 0),
+                                source = item.optString("source")
                             )
                         )
                     }

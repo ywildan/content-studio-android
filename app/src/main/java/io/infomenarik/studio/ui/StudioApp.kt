@@ -12,11 +12,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Settings
@@ -44,11 +47,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.infomenarik.studio.StudioViewModel
+import io.infomenarik.studio.data.PendingApproval
 import io.infomenarik.studio.data.Project
+import io.infomenarik.studio.util.wordCount
 
 @Composable
 fun StudioApp(viewModel: StudioViewModel) {
@@ -99,6 +106,188 @@ fun StudioApp(viewModel: StudioViewModel) {
             viewModel.current != null -> ProjectScreen(viewModel, contentModifier)
             else -> ProjectListScreen(viewModel, contentModifier)
         }
+    }
+
+    val approval = viewModel.currentApproval
+    if (approval != null) {
+        EntryApprovalDialog(
+            approval = approval,
+            queueCount = viewModel.pendingApprovals.size,
+            duplicateWarning = viewModel.duplicateWarningFor(approval),
+            retryBusy = viewModel.approvalRetryBusy,
+            onReject = { viewModel.rejectApproval(approval) },
+            onAccept = { viewModel.acceptApproval(approval) },
+            onRetry = { viewModel.retryApprovalContent(approval) }
+        )
+    }
+}
+
+@Composable
+private fun EntryApprovalDialog(
+    approval: PendingApproval,
+    queueCount: Int,
+    duplicateWarning: String?,
+    retryBusy: Boolean,
+    onReject: () -> Unit,
+    onAccept: () -> Unit,
+    onRetry: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        )
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = StudioColors.Panel,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 720.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp)
+            ) {
+                FieldLabel("Entri baru PromptDrop")
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    approval.title.ifBlank { "Tanpa judul" },
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Belum di-generate. Terima untuk mulai membuat VO, atau tolak entry ini.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioColors.Muted
+                )
+                if (queueCount > 1) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Antrean persetujuan: $queueCount entri. Popup berikutnya muncul sesudah keputusan ini.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StudioColors.Amber,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+                ApprovalInfoRow("ID entry", approval.entryId)
+                ApprovalInfoRow(
+                    "Format",
+                    if (approval.isLongVideo) "Video panjang · 2 batch VO" else "Shorts · 1 VO"
+                )
+                if (approval.source.isNotBlank()) {
+                    ApprovalInfoRow("Source", approval.source)
+                }
+                val enteredAt = approval.createdAt.ifBlank { approval.updatedAt }
+                if (enteredAt.isNotBlank()) {
+                    ApprovalInfoRow("Masuk", enteredAt.replace('T', ' ').removeSuffix("Z") + " UTC")
+                }
+                ApprovalInfoRow(
+                    "Narator",
+                    buildString {
+                        append("${approval.narator.wordCount()} kata · ${approval.narator.length} karakter")
+                        if (approval.isLongVideo) {
+                            append(" + batch 2 ${approval.naratorBatch2.wordCount()} kata")
+                        }
+                    }
+                )
+                ApprovalInfoRow(
+                    "Master prompt",
+                    "${approval.master.length} karakter · ${approval.master.lineSequence().count()} baris"
+                )
+
+                if (duplicateWarning != null) {
+                    Spacer(Modifier.height(12.dp))
+                    WarningBox(listOf(duplicateWarning))
+                }
+                if (approval.error.isNotBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    WarningBox(listOf(approval.error))
+                }
+
+                val naratorPreview = approval.narator.replace(Regex("\\s+"), " ").trim()
+                if (naratorPreview.isNotBlank()) {
+                    Spacer(Modifier.height(14.dp))
+                    FieldLabel("Awal narator")
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        naratorPreview.take(280) + if (naratorPreview.length > 280) "…" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StudioColors.Muted,
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                val masterPreview = approval.master.replace(Regex("\\s+"), " ").trim()
+                if (masterPreview.isNotBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    FieldLabel("Awal master prompt")
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        masterPreview.take(240) + if (masterPreview.length > 240) "…" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StudioColors.Muted,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (approval.error.isNotBlank()) {
+                    Spacer(Modifier.height(14.dp))
+                    SecondaryButton(
+                        text = if (retryBusy) "Mengambil lagi..." else "Coba ambil lagi",
+                        onClick = onRetry,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !retryBusy
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondaryButton(
+                        text = "Tolak",
+                        onClick = onReject,
+                        modifier = Modifier.weight(1f),
+                        enabled = !retryBusy
+                    )
+                    PrimaryButton(
+                        text = "Terima / Generate",
+                        onClick = onAccept,
+                        modifier = Modifier.weight(1.35f),
+                        enabled = approval.canGenerate && !retryBusy
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ApprovalInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = StudioColors.Muted,
+            modifier = Modifier.width(112.dp)
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 
