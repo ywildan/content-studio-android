@@ -42,6 +42,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.infomenarik.studio.StudioViewModel
 import io.infomenarik.studio.data.AppSettings
+import io.infomenarik.studio.data.DELIVERY_MODE_AGY
+import io.infomenarik.studio.data.DELIVERY_MODE_ARENA
+import io.infomenarik.studio.data.DELIVERY_MODE_OPENBOT
+import io.infomenarik.studio.data.normalizeDeliveryMode
+import io.infomenarik.studio.data.openBotWebhookConfigError
 import io.infomenarik.studio.data.TTS_MODELS
 import io.infomenarik.studio.net.Http
 import io.infomenarik.studio.util.DEFAULT_LINK_SUFFIX
@@ -70,7 +75,9 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
     var showTelegramToken by remember { mutableStateOf(false) }
     var linkSuffix by remember { mutableStateOf(initial.linkSuffix) }
     var autoCleanAudio by remember { mutableStateOf(initial.autoCleanAudio) }
-    var deliveryMode by remember { mutableStateOf(initial.deliveryMode) }
+    var deliveryMode by remember { mutableStateOf(normalizeDeliveryMode(initial.deliveryMode)) }
+    var openBotWebhookUrl by remember { mutableStateOf(initial.openBotWebhookUrl) }
+    var openBotWebhookSecret by remember { mutableStateOf(initial.openBotWebhookSecret) }
 
     fun draft() = AppSettings(
         routerBase = routerBase,
@@ -92,7 +99,9 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
         telegramChatId = telegramChatId.trim(),
         linkSuffix = linkSuffix.trim(),
         autoCleanAudio = autoCleanAudio,
-        deliveryMode = deliveryMode
+        deliveryMode = deliveryMode,
+        openBotWebhookUrl = openBotWebhookUrl.trim(),
+        openBotWebhookSecret = openBotWebhookSecret.trim()
     )
 
     val latestDraft = rememberUpdatedState(draft())
@@ -300,23 +309,105 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
             FieldLabel("Mode Pengiriman Video")
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                if (deliveryMode == "arena") {
-                    PrimaryButton("Mode 1 · Arena", { deliveryMode = "arena" }, Modifier.weight(1f))
+                if (deliveryMode == DELIVERY_MODE_ARENA) {
+                    PrimaryButton("Mode 1 · Arena", { deliveryMode = DELIVERY_MODE_ARENA }, Modifier.weight(1f))
                 } else {
-                    SecondaryButton("Mode 1 · Arena", { deliveryMode = "arena" }, Modifier.weight(1f))
+                    SecondaryButton("Mode 1 · Arena", { deliveryMode = DELIVERY_MODE_ARENA }, Modifier.weight(1f))
                 }
-                if (deliveryMode == "agy") {
-                    PrimaryButton("Mode 2 · Agy", { deliveryMode = "agy" }, Modifier.weight(1f))
+                if (deliveryMode == DELIVERY_MODE_AGY) {
+                    PrimaryButton("Mode 2 · Agy", { deliveryMode = DELIVERY_MODE_AGY }, Modifier.weight(1f))
                 } else {
-                    SecondaryButton("Mode 2 · Agy", { deliveryMode = "agy" }, Modifier.weight(1f))
+                    SecondaryButton("Mode 2 · Agy", { deliveryMode = DELIVERY_MODE_AGY }, Modifier.weight(1f))
                 }
             }
             Spacer(Modifier.height(8.dp))
+            if (deliveryMode == DELIVERY_MODE_OPENBOT) {
+                PrimaryButton(
+                    "Mode 3 · OpenBot",
+                    { deliveryMode = DELIVERY_MODE_OPENBOT },
+                    Modifier.fillMaxWidth()
+                )
+            } else {
+                SecondaryButton(
+                    "Mode 3 · OpenBot",
+                    { deliveryMode = DELIVERY_MODE_OPENBOT },
+                    Modifier.fillMaxWidth()
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             Text(
-                "Mode 1 seperti sekarang: selesai auto, link arena siap dikirim ke arena.ai. Mode 2: link arena tetap dibuat dan tombol Buka arena.ai tetap ada, tapi job juga dititipkan ke antrean agy — chat agy \"cek job\" untuk mengerjakannya, hasil masuk Telegram dan tampil di V2. Satu video agy memakai limit mingguan cukup besar, pakai seperlunya.",
+                "Mode 1: link arena siap dikirim ke arena.ai. Mode 2: link arena tetap dibuat, job juga dititipkan ke antrean agy. Mode 3: link arena tetap dibuat, job dititipkan ke PromptDrop lalu APK memanggil webhook routine OpenBot dengan job_id saja; OpenBot claim job lewat MCP. Tombol Buka arena.ai tetap ada di semua mode.",
                 style = MaterialTheme.typography.bodySmall,
                 color = StudioColors.Muted
             )
+
+            if (deliveryMode == DELIVERY_MODE_OPENBOT) {
+                Spacer(Modifier.height(14.dp))
+                FieldLabel("Webhook routine OpenBot")
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = openBotWebhookUrl,
+                    onValueChange = { openBotWebhookUrl = it.trim() },
+                    modifier = Modifier.fillMaxWidth().scrollOnFocus(),
+                    singleLine = true,
+                    label = { Text("URL webhook OpenBot") },
+                    placeholder = { Text("https://hooks.openbot.run/...") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = openBotWebhookSecret,
+                    onValueChange = { openBotWebhookSecret = it.trim() },
+                    modifier = Modifier.fillMaxWidth().scrollOnFocus(),
+                    singleLine = true,
+                    label = { Text("Secret webhook OpenBot") },
+                    placeholder = { Text("whsec_...") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Salin URL + secret langsung dari routine OpenBot ke sini. Secret hanya tersimpan lokal di HP dan dipakai menandatangani webhook; jangan kirim lewat chat/screenshot. Event type routine: content-studio.job.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioColors.Muted
+                )
+                val openBotConfigError = openBotWebhookConfigError(
+                    openBotWebhookUrl,
+                    openBotWebhookSecret
+                )
+                if (openBotConfigError != null) {
+                    Spacer(Modifier.height(8.dp))
+                    WarningBox(listOf(openBotConfigError))
+                }
+                Spacer(Modifier.height(10.dp))
+                SecondaryButton(
+                    text = if (viewModel.testingOpenBot) "Mengirim tes..." else "Tes webhook",
+                    onClick = {
+                        viewModel.saveSettingsSilently(draft())
+                        viewModel.testOpenBotWebhook(openBotWebhookUrl, openBotWebhookSecret)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !viewModel.testingOpenBot
+                )
+                viewModel.openBotTestResult?.let { result ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        result,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StudioColors.Muted
+                    )
+                }
+                if (viewModel.openBotDeliveries.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Webhook job tersimpan: ${viewModel.openBotDeliveries.size}. " +
+                            "Pending ${viewModel.openBotDeliveries.count { it.isPending }}, " +
+                            "gagal konfigurasi ${viewModel.openBotDeliveries.count { it.isConfigError }}.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StudioColors.Muted
+                    )
+                }
+            }
         }
 
         Spacer(Modifier.height(12.dp))
@@ -575,7 +666,9 @@ fun SettingsScreen(viewModel: StudioViewModel, modifier: Modifier) {
                         telegramChatId = telegramChatId.trim(),
                         linkSuffix = linkSuffix.trim(),
                         autoCleanAudio = autoCleanAudio,
-                        deliveryMode = deliveryMode
+                        deliveryMode = deliveryMode,
+                        openBotWebhookUrl = openBotWebhookUrl.trim(),
+                        openBotWebhookSecret = openBotWebhookSecret.trim()
                     )
                 )
             },

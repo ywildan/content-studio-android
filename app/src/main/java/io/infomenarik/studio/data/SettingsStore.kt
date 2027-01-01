@@ -28,7 +28,9 @@ data class AppSettings(
     val telegramChatId: String = "",
     val linkSuffix: String = DEFAULT_LINK_SUFFIX,
     val autoCleanAudio: Boolean = true,
-    val deliveryMode: String = "arena"
+    val deliveryMode: String = DELIVERY_MODE_ARENA,
+    val openBotWebhookUrl: String = "",
+    val openBotWebhookSecret: String = ""
 )
 
 class SettingsStore(context: Context) {
@@ -63,7 +65,9 @@ class SettingsStore(context: Context) {
             telegramChatId = prefs.getString("telegramChatId", "").orEmpty(),
             linkSuffix = prefs.getString("linkSuffix", null) ?: DEFAULT_LINK_SUFFIX,
             autoCleanAudio = prefs.getBoolean("autoCleanAudio", true),
-            deliveryMode = prefs.getString("deliveryMode", "arena")?.takeIf { it == "agy" } ?: "arena"
+            deliveryMode = normalizeDeliveryMode(prefs.getString("deliveryMode", DELIVERY_MODE_ARENA)),
+            openBotWebhookUrl = prefs.getString("openBotWebhookUrl", "").orEmpty(),
+            openBotWebhookSecret = prefs.getString("openBotWebhookSecret", "").orEmpty()
         )
     }
 
@@ -88,7 +92,9 @@ class SettingsStore(context: Context) {
             .putString("telegramChatId", settings.telegramChatId)
             .putString("linkSuffix", settings.linkSuffix)
             .putBoolean("autoCleanAudio", settings.autoCleanAudio)
-            .putString("deliveryMode", settings.deliveryMode)
+            .putString("deliveryMode", normalizeDeliveryMode(settings.deliveryMode))
+            .putString("openBotWebhookUrl", settings.openBotWebhookUrl.trim())
+            .putString("openBotWebhookSecret", settings.openBotWebhookSecret.trim())
             .apply()
     }
 
@@ -178,6 +184,54 @@ class SettingsStore(context: Context) {
 
     fun setPromptDropBaselineDone(done: Boolean) {
         prefs.edit().putBoolean("promptDropBaselineDone", done).apply()
+    }
+
+    fun openBotWebhookDeliveries(): List<OpenBotWebhookDelivery> {
+        val raw = prefs.getString("openBotWebhookDeliveries", null) ?: return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val jobId = item.optString("jobId").trim()
+                    val body = item.optString("body")
+                    val idempotencyKey = item.optString("idempotencyKey").trim()
+                    if (jobId.isBlank() || body.isBlank() || idempotencyKey.isBlank()) continue
+                    add(
+                        OpenBotWebhookDelivery(
+                            jobId = jobId,
+                            title = item.optString("title"),
+                            createdAt = item.optString("createdAt"),
+                            body = body,
+                            idempotencyKey = idempotencyKey,
+                            state = item.optString("state", OPENBOT_WEBHOOK_PENDING),
+                            lastError = item.optString("lastError"),
+                            attempts = item.optInt("attempts", 0),
+                            updatedAt = item.optLong("updatedAt", 0L)
+                        )
+                    )
+                }
+            }.distinctBy { it.jobId }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveOpenBotWebhookDeliveries(deliveries: List<OpenBotWebhookDelivery>) {
+        val array = JSONArray()
+        deliveries.distinctBy { it.jobId }.takeLast(100).forEach { item ->
+            array.put(
+                JSONObject()
+                    .put("jobId", item.jobId)
+                    .put("title", item.title)
+                    .put("createdAt", item.createdAt)
+                    .put("body", item.body)
+                    .put("idempotencyKey", item.idempotencyKey)
+                    .put("state", item.state)
+                    .put("lastError", item.lastError)
+                    .put("attempts", item.attempts)
+                    .put("updatedAt", item.updatedAt)
+            )
+        }
+        prefs.edit().putString("openBotWebhookDeliveries", array.toString()).apply()
     }
 
     fun resetPromptDropState() {

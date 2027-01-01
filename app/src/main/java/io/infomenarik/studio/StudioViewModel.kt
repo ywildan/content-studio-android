@@ -10,6 +10,22 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.infomenarik.studio.data.AppSettings
+import io.infomenarik.studio.data.DELIVERY_MODE_AGY
+import io.infomenarik.studio.data.DELIVERY_MODE_OPENBOT
+import io.infomenarik.studio.data.OPENBOT_WEBHOOK_ACCEPTED
+import io.infomenarik.studio.data.OPENBOT_WEBHOOK_CONFIG_ERROR
+import io.infomenarik.studio.data.OPENBOT_WEBHOOK_PENDING
+import io.infomenarik.studio.data.OpenBotWebhookDelivery
+import io.infomenarik.studio.data.OpenBotWebhookOutcome
+import io.infomenarik.studio.data.buildOpenBotTestPayload
+import io.infomenarik.studio.data.classifyOpenBotWebhookStatus
+import io.infomenarik.studio.data.cleanupOpenBotDeliveries
+import io.infomenarik.studio.data.isTerminalJobStatus
+import io.infomenarik.studio.data.newOpenBotDelivery
+import io.infomenarik.studio.data.normalizeDeliveryMode
+import io.infomenarik.studio.data.openBotWebhookConfigError
+import io.infomenarik.studio.data.shouldRetryOpenBotWebhook
+import io.infomenarik.studio.data.upsertOpenBotDelivery
 import io.infomenarik.studio.data.AutoFlowState
 import io.infomenarik.studio.data.PendingApproval
 import io.infomenarik.studio.data.Project
@@ -24,6 +40,7 @@ import io.infomenarik.studio.data.RouterPhase
 import io.infomenarik.studio.data.RouterState
 import io.infomenarik.studio.net.GetSharedClient
 import io.infomenarik.studio.net.Http
+import io.infomenarik.studio.net.OpenBotClient
 import io.infomenarik.studio.net.AgyJob
 import io.infomenarik.studio.net.PromptDropClient
 import io.infomenarik.studio.net.PromptDropEntry
@@ -62,6 +79,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val getSharedClient = GetSharedClient()
     private val promptDropClient = PromptDropClient()
     private val telegramClient = TelegramClient()
+    private val openBotClient = OpenBotClient()
 
     var settings by mutableStateOf(settingsStore.load())
         private set
@@ -142,12 +160,26 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     var agySubmitBusy by mutableStateOf(false)
         private set
 
+    var openBotDeliveries by mutableStateOf(settingsStore.openBotWebhookDeliveries())
+        private set
+
+    var testingOpenBot by mutableStateOf(false)
+        private set
+
+    var openBotTestResult by mutableStateOf<String?>(null)
+        private set
+
+    var openBotWebhookBusy by mutableStateOf(false)
+        private set
+
     var storageInfo by mutableStateOf(StorageInfo())
         private set
 
     private var arenaLinkJob: Job? = null
     private var autoSyncJob: Job? = null
     private var autoCheckJob: Job? = null
+    private var openBotRetryJob: Job? = null
+    private var forceOpenBotRetryOnSync = false
 
     private val healthClient = Http.client.newBuilder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -405,7 +437,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun saveSettingsSilently(newSettings: AppSettings) {
         val previous = settings
-        val normalized = newSettings.copy(routerBase = Http.normalizeBase(newSettings.routerBase))
+        val normalized = newSettings.copy(
+            routerBase = Http.normalizeBase(newSettings.routerBase),
+            deliveryMode = normalizeDeliveryMode(newSettings.deliveryMode),
+            openBotWebhookUrl = newSettings.openBotWebhookUrl.trim(),
+            openBotWebhookSecret = newSettings.openBotWebhookSecret.trim()
+        )
         settingsStore.save(normalized)
         settings = normalized
         val promptDropChanged = previous.promptDropBase != normalized.promptDropBase ||
@@ -429,6 +466,49 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             routerCheckJob = null
             routerState = RouterState()
             checkRouterStatus()
+        }
+        val openBotChanged = previous.deliveryMode != normalized.deliveryMode ||
+            previous.openBotWebhookUrl != normalized.openBotWebhookUrl ||
+            previous.openBotWebhookSecret != normalized.openBotWebhookSecret
+        if (openBotChanged && normalized.deliveryMode == DELIVERY_MODE_OPENBOT) {
+            retryOpenBotWebhooks(force = true)
+        }
+    }
+
+    fun testOpenBotWebhook(url: String, secret: String) {
+        if (testingOpenBot) return
+        val configError = openBotWebhookConfigError(url, secret)
+        if (configError != null) {
+            openBotTestResult = configError
+            return
+        }
+        testingOpenBot = true
+        openBotTestResult = null
+        viewModelScope.launch {
+            try {
+                val now = System.currentTimeMillis()
+                val sentAt = java.time.Instant.ofEpochMilli(now).toString()
+                val status = openBotClient.sendWebhook(
+                    url = url,
+                    secret = secret,
+                    body = buildOpenBotTestPayload(sentAt),
+                    idempotencyKey = "content-studio-test-$now"
+                )
+                openBotTestResult = when (classifyOpenBotWebhookStatus(status)) {
+                    OpenBotWebhookOutcome.ACCEPTED ->
+                        "Webhook OpenBot diterima (HTTP $status). Event tes tidak membuat job/render."
+                    OpenBotWebhookOutcome.RETRYABLE ->
+                        "OpenBot belum siap (HTTP $status). Cek VM/OpenBot hidup, lalu tes lagi."
+                    OpenBotWebhookOutcome.CONFIG_ERROR ->
+                        "Webhook OpenBot ditolak (HTTP $status). Cek URL dan secret trigger."
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                openBotTestResult = error.message ?: "Tes webhook OpenBot gagal."
+            } finally {
+                testingOpenBot = false
+            }
         }
     }
 
@@ -526,6 +606,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun startAutoSync() {
         if (autoSyncJob?.isActive == true) return
+        forceOpenBotRetryOnSync = true
         autoSyncJob = viewModelScope.launch {
             while (true) {
                 checkPromptDrop()
@@ -709,21 +790,27 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             approval = approval,
             queue = pendingApprovals,
             projectTitles = projects.map { it.id to it.title },
-            jobTitles = agyJobs.map { "job agy ${it.id} (${agyStatusText(it.status)})" to it.title }
+            jobTitles = agyJobs.map { "job ${workerName()} ${it.id} (${workerStatusText(it.status)})" to it.title }
         )
         if (matches.isEmpty()) return null
         return "Judul sama sudah ada: ${matches.joinToString("; ")}. " +
             "Ini bisa jadi entry dobel. Tolak bila tidak mau render ulang."
     }
 
-    private fun agyStatusText(status: String): String = when (status) {
-        "waiting" -> "menunggu agy"
-        "processing" -> "sedang dikerjakan agy"
+    fun workerName(): String = when (normalizeDeliveryMode(settings.deliveryMode)) {
+        DELIVERY_MODE_OPENBOT -> "OpenBot"
+        DELIVERY_MODE_AGY -> "agy"
+        else -> "agy"
+    }
+
+    fun workerStatusText(status: String): String = when (status) {
+        "waiting" -> "menunggu ${workerName()}"
+        "processing" -> "sedang dikerjakan ${workerName()}"
         "done" -> "selesai, belum di-upload"
         "uploaded" -> "sudah di-upload"
         "failed" -> "gagal"
         "cancelled" -> "dibatalkan"
-        else -> status.ifBlank { "menunggu agy" }
+        else -> status.ifBlank { "menunggu ${workerName()}" }
     }
 
     fun rejectApproval(approval: PendingApproval) {
@@ -1136,11 +1223,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        val agyMode = settings.deliveryMode == "agy"
+        val deliveryMode = normalizeDeliveryMode(settings.deliveryMode)
+        val workerMode = deliveryMode == DELIVERY_MODE_AGY || deliveryMode == DELIVERY_MODE_OPENBOT
         val arenaStep = if (updated.isLongVideo) 6 else 4
         updateAutoFlowStep(
             projectId, arenaStep,
-            if (agyMode) "Membuat link arena + menitipkan job ke agy" else "Membuat link arena"
+            if (workerMode) {
+                "Membuat link arena + menitipkan job ke ${workerName()}"
+            } else {
+                "Membuat link arena"
+            }
         )
         autoNotice = "Auto: membuat link arena \"${updated.title}\"..."
         try {
@@ -1154,7 +1246,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 updatedAt = System.currentTimeMillis()
             )
             var agyJob: AgyJob? = null
-            if (agyMode) {
+            if (workerMode) {
                 agyJob = promptDropClient.createJob(
                     baseUrl = base,
                     syncKey = syncKey,
@@ -1176,10 +1268,24 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 agyJobStatus = agyJob?.status ?: ""
             )
             if (agyJob != null) {
+                if (deliveryMode == DELIVERY_MODE_OPENBOT) {
+                    queueAndSendOpenBotWebhook(agyJob)
+                }
                 refreshAgyJobs()
-                autoNotice = "Auto selesai: \"${updated.title}\" dititipkan ke agy (job ${agyJob.id}). " +
-                    "Chat agy \"cek job\" untuk mengerjakannya. Link arena juga tetap siap."
-                notify("Auto: \"${updated.title}\" dititipkan ke agy. Chat agy \"cek job\".")
+                autoNotice = if (deliveryMode == DELIVERY_MODE_OPENBOT) {
+                    "Auto selesai: \"${updated.title}\" dititipkan ke OpenBot (job ${agyJob.id}). " +
+                        "Webhook hanya membawa job_id; link arena juga tetap siap."
+                } else {
+                    "Auto selesai: \"${updated.title}\" dititipkan ke agy (job ${agyJob.id}). " +
+                        "Chat agy \"cek job\" untuk mengerjakannya. Link arena juga tetap siap."
+                }
+                notify(
+                    if (deliveryMode == DELIVERY_MODE_OPENBOT) {
+                        "Auto: \"${updated.title}\" dititipkan ke OpenBot."
+                    } else {
+                        "Auto: \"${updated.title}\" dititipkan ke agy. Chat agy \"cek job\"."
+                    }
+                )
             } else {
                 val sendText = buildLinkMessage(arenaLink, settings.linkSuffix)
                 val telegramNote = sendTelegramArenaText(projectId, sendText)
@@ -1203,10 +1309,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** Setor manual satu project ke antrean agy (tombol di V2). Link arena tidak diubah. */
+    /**
+     * Setor manual satu project ke antrean worker. Mode 3 memakai job yang sama
+     * lalu mengirim webhook OpenBot; Mode 1/2 mempertahankan perilaku setor agy.
+     * Link arena tidak diubah.
+     */
     fun submitProjectToAgy(project: Project) {
         if (agySubmitBusy) return
         val cfg = settings
+        val deliveryMode = normalizeDeliveryMode(cfg.deliveryMode)
+        val worker = workerName()
         val base = Http.normalizeBase(cfg.promptDropBase)
         val syncKey = cfg.promptDropSyncKey.trim()
         if (base.isBlank() || syncKey.isBlank()) {
@@ -1217,8 +1329,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             (project.isLongVideo && project.voLink2.isBlank())
         ) {
             notify(
-                if (project.isLongVideo) "VO batch 1/2 atau master prompt belum siap untuk disetor ke agy."
-                else "VO/master prompt belum siap untuk disetor ke agy."
+                if (project.isLongVideo) "VO batch 1/2 atau master prompt belum siap untuk disetor ke $worker."
+                else "VO/master prompt belum siap untuk disetor ke $worker."
             )
             return
         }
@@ -1241,16 +1353,167 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 projectStore.save(updated)
                 syncProjectCollections(updated)
+                if (deliveryMode == DELIVERY_MODE_OPENBOT) {
+                    // Klik lagi pada job yang sama adalah retry manual webhook,
+                    // bukan render/job baru. Body + delivery ID tetap sama.
+                    queueAndSendOpenBotWebhook(job, force = true)
+                    val delivery = openBotDeliveryFor(job.id)
+                    notify(
+                        when {
+                            delivery?.isAccepted == true ->
+                                "Job ${job.id} dititipkan ke OpenBot. Webhook diterima."
+                            delivery?.isConfigError == true ->
+                                "Job ${job.id} aman di antrean, tapi webhook OpenBot gagal konfigurasi. Cek Pengaturan Mode 3."
+                            else ->
+                                "Job ${job.id} aman di antrean. Webhook OpenBot menunggu terkirim; APK akan retry."
+                        }
+                    )
+                } else {
+                    notify("Job ${job.id} dititipkan ke agy. Chat agy \"cek job\".")
+                }
                 refreshAgyJobs()
-                notify("Job ${job.id} dititipkan ke agy. Chat agy \"cek job\".")
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                notify("Gagal setor ke agy: ${error.message ?: "jaringan"}")
+                notify("Gagal setor ke $worker: ${error.message ?: "jaringan"}")
             } finally {
                 agySubmitBusy = false
             }
         }
+    }
+
+    fun openBotDeliveryFor(jobId: String): OpenBotWebhookDelivery? =
+        openBotDeliveries.firstOrNull { it.jobId == jobId }
+
+    fun retryOpenBotWebhook(jobId: String) {
+        retryOpenBotWebhooks(force = true, onlyJobId = jobId)
+    }
+
+    private fun saveOpenBotDeliveries(deliveries: List<OpenBotWebhookDelivery>) {
+        openBotDeliveries = deliveries.distinctBy { it.jobId }.takeLast(100)
+        settingsStore.saveOpenBotWebhookDeliveries(openBotDeliveries)
+    }
+
+    private suspend fun queueAndSendOpenBotWebhook(job: AgyJob, force: Boolean = false) {
+        if (normalizeDeliveryMode(settings.deliveryMode) != DELIVERY_MODE_OPENBOT) return
+        val incoming = newOpenBotDelivery(
+            jobId = job.id,
+            title = job.title,
+            createdAt = job.createdAt,
+            now = System.currentTimeMillis()
+        )
+        saveOpenBotDeliveries(upsertOpenBotDelivery(openBotDeliveries, incoming))
+        sendOpenBotWebhook(job.id, force = force)
+    }
+
+    fun retryOpenBotWebhooks(force: Boolean = false, onlyJobId: String? = null) {
+        if (normalizeDeliveryMode(settings.deliveryMode) != DELIVERY_MODE_OPENBOT) return
+        if (openBotRetryJob?.isActive == true) return
+        openBotRetryJob = viewModelScope.launch {
+            val statuses = agyJobs.associate { it.id to it.status }
+            val candidates = openBotDeliveries.filter { delivery ->
+                (onlyJobId == null || delivery.jobId == onlyJobId) &&
+                    shouldRetryOpenBotWebhook(
+                        delivery = delivery,
+                        jobStatus = statuses[delivery.jobId],
+                        now = System.currentTimeMillis(),
+                        force = force
+                    )
+            }
+            candidates.forEach { delivery ->
+                sendOpenBotWebhook(delivery.jobId, force = force)
+            }
+        }
+    }
+
+    private suspend fun sendOpenBotWebhook(jobId: String, force: Boolean = false) {
+        if (normalizeDeliveryMode(settings.deliveryMode) != DELIVERY_MODE_OPENBOT) return
+        val delivery = openBotDeliveryFor(jobId) ?: return
+        val knownStatus = agyJobs.firstOrNull { it.id == jobId }?.status
+        if (knownStatus != null && isTerminalJobStatus(knownStatus)) {
+            saveOpenBotDeliveries(openBotDeliveries.filterNot { it.jobId == jobId })
+            return
+        }
+        if (!shouldRetryOpenBotWebhook(
+                delivery = delivery,
+                jobStatus = knownStatus,
+                now = System.currentTimeMillis(),
+                force = force
+            )
+        ) {
+            return
+        }
+
+        val configError = openBotWebhookConfigError(
+            settings.openBotWebhookUrl,
+            settings.openBotWebhookSecret
+        )
+        if (configError != null) {
+            updateOpenBotDelivery(
+                delivery.copy(
+                    state = OPENBOT_WEBHOOK_CONFIG_ERROR,
+                    lastError = configError,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+            return
+        }
+
+        openBotWebhookBusy = true
+        try {
+            val status = openBotClient.sendWebhook(
+                url = settings.openBotWebhookUrl,
+                secret = settings.openBotWebhookSecret,
+                body = delivery.body,
+                idempotencyKey = delivery.idempotencyKey
+            )
+            val now = System.currentTimeMillis()
+            when (classifyOpenBotWebhookStatus(status)) {
+                OpenBotWebhookOutcome.ACCEPTED -> updateOpenBotDelivery(
+                    delivery.copy(
+                        state = OPENBOT_WEBHOOK_ACCEPTED,
+                        lastError = "",
+                        attempts = delivery.attempts + 1,
+                        updatedAt = now
+                    )
+                )
+                OpenBotWebhookOutcome.RETRYABLE -> updateOpenBotDelivery(
+                    delivery.copy(
+                        state = OPENBOT_WEBHOOK_PENDING,
+                        lastError = "HTTP $status, OpenBot/VM belum siap",
+                        attempts = delivery.attempts + 1,
+                        updatedAt = now
+                    )
+                )
+                OpenBotWebhookOutcome.CONFIG_ERROR -> updateOpenBotDelivery(
+                    delivery.copy(
+                        state = OPENBOT_WEBHOOK_CONFIG_ERROR,
+                        lastError = "HTTP $status, cek URL/secret/event type routine",
+                        attempts = delivery.attempts + 1,
+                        updatedAt = now
+                    )
+                )
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            updateOpenBotDelivery(
+                delivery.copy(
+                    state = OPENBOT_WEBHOOK_PENDING,
+                    lastError = error.message ?: "OpenBot belum terjangkau",
+                    attempts = delivery.attempts + 1,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        } finally {
+            openBotWebhookBusy = false
+        }
+    }
+
+    private fun updateOpenBotDelivery(updated: OpenBotWebhookDelivery) {
+        saveOpenBotDeliveries(
+            openBotDeliveries.map { if (it.jobId == updated.jobId) updated else it }
+        )
     }
 
     fun refreshAgyJobs() {
@@ -1260,11 +1523,26 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (base.isBlank() || syncKey.isBlank()) return
         viewModelScope.launch {
             try {
-                agyJobs = promptDropClient.listJobs(base, syncKey)
+                val jobs = promptDropClient.listJobs(base, syncKey)
+                agyJobs = jobs
+                val cleaned = cleanupOpenBotDeliveries(
+                    openBotDeliveries,
+                    jobs.associate { it.id to it.status }
+                )
+                if (cleaned != openBotDeliveries) {
+                    saveOpenBotDeliveries(cleaned)
+                }
+                val force = forceOpenBotRetryOnSync
+                forceOpenBotRetryOnSync = false
+                retryOpenBotWebhooks(force = force)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 // Polling status gagal diam saja; daftar lama tetap ditampilkan.
+                // Webhook pending tetap dicoba menurut jadwal backoff.
+                val force = forceOpenBotRetryOnSync
+                forceOpenBotRetryOnSync = false
+                retryOpenBotWebhooks(force = force)
             }
         }
     }

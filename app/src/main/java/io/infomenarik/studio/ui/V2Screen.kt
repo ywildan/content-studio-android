@@ -65,7 +65,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.infomenarik.studio.StudioViewModel
 import io.infomenarik.studio.data.AutoFlowState
+import io.infomenarik.studio.data.DELIVERY_MODE_AGY
+import io.infomenarik.studio.data.DELIVERY_MODE_OPENBOT
 import io.infomenarik.studio.data.RouterPhase
+import io.infomenarik.studio.data.normalizeDeliveryMode
+import io.infomenarik.studio.data.openBotDeliveryStatusText
 import io.infomenarik.studio.util.buildLinkMessage
 import kotlinx.coroutines.delay
 
@@ -254,7 +258,13 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
                 }
                 Spacer(Modifier.height(8.dp))
                 SecondaryButton(
-                    text = if (viewModel.agySubmitBusy) "Menitipkan job..." else "Setor ke agy",
+                    text = if (viewModel.agySubmitBusy) {
+                        "Menitipkan job..."
+                    } else if (normalizeDeliveryMode(settings.deliveryMode) == DELIVERY_MODE_OPENBOT) {
+                        "Setor ke OpenBot"
+                    } else {
+                        "Setor ke agy"
+                    },
                     onClick = { viewModel.submitProjectToAgy(latest) },
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !viewModel.agySubmitBusy
@@ -265,7 +275,13 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
             if (jobs.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
                 SectionCard {
-                    FieldLabel("Job agy")
+                    FieldLabel(
+                        if (normalizeDeliveryMode(settings.deliveryMode) == DELIVERY_MODE_OPENBOT) {
+                            "Job OpenBot"
+                        } else {
+                            "Job agy"
+                        }
+                    )
                     jobs.forEach { job ->
                         Spacer(Modifier.height(8.dp))
                         Text(
@@ -275,7 +291,7 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            "${job.id} · ${agyStatusLabel(job.status)}" +
+                            "${job.id} · ${viewModel.workerStatusText(job.status)}" +
                                 if (job.status == "failed" && job.error.isNotBlank()) " — ${job.error}" else "",
                             style = MaterialTheme.typography.bodySmall,
                             color = when (job.status) {
@@ -284,6 +300,31 @@ fun V2HomeScreen(viewModel: StudioViewModel, modifier: Modifier) {
                                 else -> StudioColors.Amber
                             }
                         )
+                        val openBotDelivery = viewModel.openBotDeliveryFor(job.id)
+                        if (normalizeDeliveryMode(settings.deliveryMode) == DELIVERY_MODE_OPENBOT ||
+                            openBotDelivery != null
+                        ) {
+                            Text(
+                                openBotDeliveryStatusText(openBotDelivery),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = when {
+                                    openBotDelivery?.isAccepted == true -> StudioColors.Lime
+                                    openBotDelivery?.isConfigError == true ->
+                                        MaterialTheme.colorScheme.error
+                                    else -> StudioColors.Amber
+                                }
+                            )
+                            if (openBotDelivery != null && !openBotDelivery.isAccepted &&
+                                job.status == "waiting"
+                            ) {
+                                TextButton(
+                                    onClick = { viewModel.retryOpenBotWebhook(job.id) },
+                                    enabled = !viewModel.openBotWebhookBusy
+                                ) {
+                                    Text("Kirim ulang webhook")
+                                }
+                            }
+                        }
                         job.resultLinks.forEach { link ->
                             Spacer(Modifier.height(4.dp))
                             Text(
@@ -353,8 +394,11 @@ private fun AutoProgressDialog(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val sendText = buildLinkMessage(flow.arenaLink, linkSuffix)
-    val arenaStep = if (flow.agyJobId.isNotBlank() || viewModel.settings.deliveryMode == "agy") {
-        "Link arena + titip job ke agy"
+    val deliveryMode = normalizeDeliveryMode(viewModel.settings.deliveryMode)
+    val arenaStep = if (flow.agyJobId.isNotBlank() ||
+        deliveryMode == DELIVERY_MODE_AGY || deliveryMode == DELIVERY_MODE_OPENBOT
+    ) {
+        "Link arena + titip job ke ${viewModel.workerName()}"
     } else {
         "Membuat link arena"
     }
@@ -568,7 +612,14 @@ private fun AutoProgressDialog(
                         if (flow.agyJobId.isNotBlank()) {
                             Spacer(Modifier.height(10.dp))
                             Text(
-                                "Job agy ${flow.agyJobId} · ${agyStatusLabel(flow.agyJobStatus)}. Chat agy \"cek job\" untuk mengerjakannya.",
+                                if (deliveryMode == DELIVERY_MODE_OPENBOT) {
+                                    "Job OpenBot ${flow.agyJobId} · ${viewModel.workerStatusText(flow.agyJobStatus)}. " +
+                                        openBotDeliveryStatusText(
+                                            viewModel.openBotDeliveryFor(flow.agyJobId)
+                                        ) + "."
+                                } else {
+                                    "Job agy ${flow.agyJobId} · ${viewModel.workerStatusText(flow.agyJobStatus)}. Chat agy \"cek job\" untuk mengerjakannya."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = StudioColors.Amber
                             )
@@ -617,12 +668,3 @@ private fun StaggerReveal(visible: Boolean, order: Int, content: @Composable () 
 }
 
 
-private fun agyStatusLabel(status: String): String = when (status) {
-    "waiting" -> "menunggu agy"
-    "processing" -> "sedang dikerjakan agy"
-    "done" -> "selesai, belum di-upload"
-    "uploaded" -> "sudah di-upload"
-    "failed" -> "gagal"
-    "cancelled" -> "dibatalkan"
-    else -> status.ifBlank { "menunggu agy" }
-}

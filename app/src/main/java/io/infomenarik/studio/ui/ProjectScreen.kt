@@ -60,7 +60,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.infomenarik.studio.StudioViewModel
+import io.infomenarik.studio.data.DELIVERY_MODE_AGY
+import io.infomenarik.studio.data.DELIVERY_MODE_OPENBOT
 import io.infomenarik.studio.data.Project
+import io.infomenarik.studio.data.normalizeDeliveryMode
+import io.infomenarik.studio.data.openBotDeliveryStatusText
 import io.infomenarik.studio.data.RouterPhase
 import io.infomenarik.studio.data.RouterState
 import io.infomenarik.studio.net.Http
@@ -859,6 +863,89 @@ private fun StepArena(viewModel: StudioViewModel, project: Project) {
                     color = StudioColors.Muted
                 )
             }
+        }
+    }
+
+    val deliveryMode = normalizeDeliveryMode(viewModel.settings.deliveryMode)
+    val workerJob = viewModel.agyJobs.firstOrNull { it.id == project.agyJobId }
+    if (deliveryMode == DELIVERY_MODE_AGY || deliveryMode == DELIVERY_MODE_OPENBOT ||
+        project.agyJobId.isNotBlank()
+    ) {
+        Spacer(Modifier.height(12.dp))
+        SectionCard {
+            FieldLabel(
+                if (deliveryMode == DELIVERY_MODE_OPENBOT) "Job OpenBot" else "Job agy"
+            )
+            Spacer(Modifier.height(6.dp))
+            if (project.agyJobId.isNotBlank()) {
+                Text(
+                    "${project.agyJobId} · ${viewModel.workerStatusText(workerJob?.status.orEmpty())}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = when (workerJob?.status) {
+                        "done", "uploaded" -> StudioColors.Lime
+                        "failed", "cancelled" -> MaterialTheme.colorScheme.error
+                        else -> StudioColors.Amber
+                    }
+                )
+                val openBotDelivery = viewModel.openBotDeliveryFor(project.agyJobId)
+                if (deliveryMode == DELIVERY_MODE_OPENBOT || openBotDelivery != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        openBotDeliveryStatusText(openBotDelivery),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = when {
+                            openBotDelivery?.isAccepted == true -> StudioColors.Lime
+                            openBotDelivery?.isConfigError == true ->
+                                MaterialTheme.colorScheme.error
+                            else -> StudioColors.Amber
+                        }
+                    )
+                    if (openBotDelivery != null && !openBotDelivery.isAccepted &&
+                        (workerJob == null || workerJob.status == "waiting")
+                    ) {
+                        TextButton(
+                            onClick = { viewModel.retryOpenBotWebhook(project.agyJobId) },
+                            enabled = !viewModel.openBotWebhookBusy
+                        ) {
+                            Text("Kirim ulang webhook")
+                        }
+                    }
+                }
+                workerJob?.resultLinks?.forEach { link ->
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        link,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StudioColors.Cobalt,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+            } else {
+                Text(
+                    if (deliveryMode == DELIVERY_MODE_OPENBOT) {
+                        "Belum disetor ke OpenBot. Job dibuat di PromptDrop, lalu webhook hanya membawa job_id."
+                    } else {
+                        "Belum disetor ke agy."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioColors.Muted
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            SecondaryButton(
+                text = if (viewModel.agySubmitBusy) {
+                    "Menitipkan job..."
+                } else if (deliveryMode == DELIVERY_MODE_OPENBOT) {
+                    "Setor ke OpenBot"
+                } else {
+                    "Setor ke agy"
+                },
+                onClick = { viewModel.submitProjectToAgy(project) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !viewModel.agySubmitBusy
+            )
         }
     }
 
